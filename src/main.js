@@ -18,6 +18,7 @@ import {
   UI,
   WAVES,
 } from './config.js';
+import { soinBasculeC7 } from './config.js'; // § E6.C7 : soin de bascule (G11)
 import { P, run, seedRandom } from './state.js';
 import * as camera from './camera.js';
 import * as render from './render.js';
@@ -47,6 +48,9 @@ import * as hudVoile from './hud-voile.js'; // § E5.M (B11) : le HUD du haut s'
 import * as silhouetteHeros from './silhouette-heros.js'; // § E5.P (B1) : silhouette du héros dans la foule, par-dessus tout
 import * as debug from './debug.js';
 import * as chests from './chests.js'; // § E2.C : coffres, roulette
+import * as coffre2 from './ui-coffre2.js'; // § E6.COFFRE2 : écran du coffre v2 (chronologie, focus, boutons)
+import { COFFRE2 } from './config.js'; // § E6.COFFRE2
+import { PROTECTION_COFFRE } from './state.js'; // § E6.COFFRE2 : agent protégé pendant l'ouverture
 import * as disquette from './disquette.js'; // § E4.Q : Sauvegarde lâchée par un boss (disquette au sol)
 import { CHESTS, PICK } from './config.js'; // § E2.C
 import { charger as chargerModeles, chargerAgent, oublierAgent, avertirSkin } from './rendu/modeles.js';
@@ -63,6 +67,10 @@ import * as coqueReactive from './vfx/coque-reactive.js'; // § E5.H : visuel de
 import * as elites from './elites.js'; // § E3.A : élites à modificateurs
 import * as barres from './barres-vie.js'; // § E4.H : petite barre de vie des gros robots
 import { AGENTS, AGENT_COUNT, AGENT_SCREEN, CHOICES, isBossWave } from './config.js'; // § E2.D
+import { PARTIE_C2, derniereVagueC2, forcerInitiationC2 } from './config.js'; // § E6.C2 : fin de partie, Initiation
+import { purgeC2b } from './config.js'; // § E6.C2b : la Purge après la victoire
+import { CAM3P } from './config.js'; // § E6.CAM3P : caméra à la 3e personne
+import * as purge from './purge.js'; // § E6.C2b
 import { isPauseWave, PALIERS_VAGUES } from './config.js'; // § E5.V : la fin d'une vague bascule à la volée, sauf la veille d'un boss
 import * as terminal from './terminal.js'; // § E5.V : le terminal posé dans l'arène (vagues 2, 7, 12…)
 import { TPRET } from './terminal.js';
@@ -123,13 +131,25 @@ const game = {
   modeles: 'chargement',
   // Scène 3D de l'écran titre (§ Z octies) : 'chargement' → 'pret' (ou 'erreur' : fond uni, le jeu reste jouable).
   menu: 'chargement',
-  settings: { shake: SHAKE.defaultIntensity, volume: AUDIO.masterVolume, sfx: 1, musique: 1, graphismes: REGLAGES.graphismesDefaut, deplacement: params.has(DEBUG.urlFlag) ? REGLAGES.deplacementDefautDebug : REGLAGES.deplacementDefaut, migrDeplacement: 1, flashs: REGLAGES.flashsDefaut, sensibilite: REGLAGES.sensibilite.defaut }, // § E5.AG : sensibilité de la souris ; § E5.AB.13 : Souris par défaut (tests ?debug : Clavier) ; marque de la migration unique vers Souris (écrite avec les réglages) // sfx, musique, graphismes : réglages de Femz (21/11)
+  settings: { shake: SHAKE.defaultIntensity, volume: AUDIO.masterVolume, sfx: 1, musique: 1, graphismes: REGLAGES.graphismesDefaut, deplacement: params.has(DEBUG.urlFlag) ? REGLAGES.deplacementDefautDebug : REGLAGES.deplacementDefaut, migrDeplacement: 1, flashs: REGLAGES.flashsDefaut, sensibilite: REGLAGES.sensibilite.defaut, migr3p: 1, fov3p: CAM3P.fov.defaut, dist3p: CAM3P.distance.defaut }, // § E6.CAM3P : marque de la migration vers la 3P, champ de vision, distance // § E5.AG : sensibilité de la souris ; § E5.AB.13 : Souris par défaut (tests ?debug : Clavier) ; marque de la migration unique vers Souris (écrite avec les réglages) // sfx, musique, graphismes : réglages de Femz (21/11)
   best: null,
+  // § E6.C2 (G1) : dernière vague de la partie (0 = sans fin), Initiation en cours, issue gagnée ('partie' | 'initiation')
+  derniereVague: 0,
+  initiation: false,
+  victoire: null,
+  tempsVictoire: 0, // § E6.C2b : temps total au moment de la victoire (la Purge n'y compte pas)
+  bossFinalApparu: false, // § E6.BOSS : crochet du Marionnettiste (victoire à inscrire)
+  // § E6.C2 (G1) : temps total de la partie affiché au HUD — temps RÉEL passé en PLAYING, la même base que le chrono des
+  // vagues (§ E1.S : arrêts sur image et ralentis comptent) ; run.time (temps simulé) en perd ≈ 4 s par vague de 60 s
+  tempsTotal: 0,
   // § E1.D : le record a été battu PENDANT cette partie (bannière et son joués une fois ; la pastille du HUD passe au cyan)
   recordBeaten: false,
 };
 
 const actions = { start, pause, resume, restart, quitToTitle, chooseBonus, buy, finishShopping, setShake, setVolume, setInfosOpen, setSecousses, setVolSfx, setVolMusique, setGraphismes, setDeplacement };
+// Retour de KiroSwich (Discord, 29/11) : la fenêtre Paramètres se repeint avec les réglages ACTUELS (pas ceux de l'ouverture du
+// menu) — un volume changé puis la fenêtre rouverte affichait l'ancienne valeur.
+actions.reglages = () => game.settings;
 // § E2.C : actions de l'écran du coffre
 actions.takeLot = takeLot;
 actions.rerollLots = rerollLots;
@@ -171,6 +191,7 @@ const ctx = {
   pickups, progression, waves, shop, fx, ui, debug,
 };
 ctx.chests = chests; // § E2.C
+ctx.purge = purge; // § E6.C2b (lu par ui : pastilles du HUD et écran de victoire ; par debug)
 ctx.disquette = disquette; // § E4.Q (lu par boss, debug)
 
 ctx.agents = agents; // § E2.D (lu par progression, et par les coffres du chantier C : agents.excludes)
@@ -193,14 +214,15 @@ ctx.mortClaire = mortClaire; // § E5.AK (lu par debug : crochets des tests)
 let savedStateTime = 0; // stateTime de l'état interrompu par PAUSED ou LEVELUP
 // § E2.D : bannissement armé (touche B ou bouton « Bannir ») — le prochain choix de carte bannit au lieu de prendre
 let banArmed = false;
-// § E2.D : l'écran Agents (grille puis fiche, tâches 5 et 6) est sauté en ?debug (les tests lancent le jeu en debug), sauf ?debug&agent=choix
+// § E2.D : l'écran Agents (une page depuis § E6.U5) est sauté en ?debug (les tests lancent le jeu en debug), sauf ?debug&agent=choix
 const agentParam = params.get(AGENT_SCREEN.urlParam);
 const agentScreenOff = params.has(DEBUG.urlFlag) && agentParam !== AGENT_SCREEN.urlChoice;
-// Écran Agents (tâche 5) : vue grille ou fiche ; origine : d'où il a été ouvert (« Retour » de la grille y ramène) ;
-// agent : la carte visée (grille) ou l'agent de la fiche ; skinVise : le skin regardé dans la fiche (tâche 6)
-const agentView = { vue: 'grille', origine: 'titre', agent: 0, skinVise: null, best: null };
-// Écran Agents (tâche 6) : agent montré par la vitrine 3D de la fiche (-1 : aucune). Son modèle est lu s'il ne l'est pas
-// (§ E5.K) et GARDÉ tant que sa fiche est ouverte, même s'il n'est pas l'agent de la partie ; libéré à sa fermeture.
+// Écran Agents (§ E6.U5 : une seule page) : origine = d'où il a été ouvert (« Retour » y ramène) ; agent = l'agent montré
+// (celui de « Jouer ») ; skinVise = le skin regardé ; skinDemande = ouvert sur un skin (récompense « skin » du Noyau : le
+// focus part de sa vignette)
+const agentView = { origine: 'titre', agent: 0, skinVise: null, skinDemande: false, best: null };
+// Écran Agents (tâche 6) : agent montré par la vitrine 3D de la page (-1 : aucune). Son modèle est lu s'il ne l'est pas
+// (§ E5.K) et GARDÉ tant que la page le montre, même s'il n'est pas l'agent de la partie ; libéré quand elle le quitte.
 let agentVitrine = -1;
 let skinVitrine = SKIN_BASE; // skin du modèle montré par la fiche (agentVitrine) : le skin visé s'il est débloqué, sinon la base
 const ONGLET_AGENTS = HUB.onglets.findIndex((o) => o.key === 'agents');
@@ -286,7 +308,7 @@ const RACINE = new URL('../', import.meta.url).href;
 // Vues persistantes passées à l'interface
 const titleView = { best: null, layout: 'unknown', shake: 1, volume: 1, loading: true, queued: false, error: '', infosOpen: false };
 const pauseView = { shake: 1, volume: 1, layout: 'unknown' };
-const overView = { wave: 0, kills: 0, level: 0, time: 0, best: null, isNewBest: false, bilan: null }; // bilan : § E4.C
+const overView = { wave: 0, kills: 0, level: 0, time: 0, best: null, isNewBest: false, bilan: null, victoire: null }; // bilan : § E4.C ; victoire : § E6.C2
 
 // ----- Persistance (§ R) : toute lecture et toute écriture sous try / catch -------------------------------------------
 
@@ -315,6 +337,17 @@ function loadSave() {
         migrationDeplacement = true;
       }
       //#endregion e5:AB-camera-3p
+      //#region e6:CAM3P
+      // § E6.CAM3P (Femz, 01/12 : « la 3e personne REMPLACE la vue actuelle à la souris ») : migration UNIQUE — un réglage
+      // enregistré sur l'ancienne Caméra libre (« souris ») passe en 3e personne, marque écrite ; un retour à l'ancienne vue
+      // est ensuite gardé. Pas en ?debug (les tests gardent leur défaut).
+      if (o && o.migr3p !== 1 && !game.debug && game.settings.deplacement === 'souris') {
+        game.settings.deplacement = CAM3P.cle;
+        migrationDeplacement = true;
+      }
+      if (o && Number.isFinite(o.fov3p)) game.settings.fov3p = o.fov3p; // borné par camera.setFov3P
+      if (o && Number.isFinite(o.dist3p)) game.settings.dist3p = o.dist3p; // borné par camera.setDistance3P
+      //#endregion e6:CAM3P
       if (o && REGLAGES.flashs.some((g) => g.key === o.flashs)) game.settings.flashs = o.flashs; // § E5.X5
       if (o && Number.isFinite(o.sensibilite) && o.sensibilite >= REGLAGES.sensibilite.min && o.sensibilite <= REGLAGES.sensibilite.max) game.settings.sensibilite = o.sensibilite; // § E5.AG
     }
@@ -445,10 +478,21 @@ function sauverZoom() {
  */
 function zoomMolette() {
   const s = game.state;
+  //#region e6:CAM3P
+  if (camera.getMode3P() && (s === STATE.PLAYING || s === STATE.WAVE_CLEAR || s === STATE.COUNTDOWN)) camera.addDistanceCrans(input.consumeWheel()); // § E6.CAM3P : la molette règle la distance
+  else
+  //#endregion e6:CAM3P
   if (s === STATE.PLAYING || s === STATE.WAVE_CLEAR || s === STATE.COUNTDOWN) camera.addZoomSteps(input.consumeWheel());
   else {
     input.dropWheel();
     sauverZoom();
+    //#region e6:CAM3P
+    if (camera.getDistance3P() !== dist3pSauvee) {
+      dist3pSauvee = camera.getDistance3P();
+      game.settings.dist3p = dist3pSauvee;
+      saveSettings();
+    }
+    //#endregion e6:CAM3P
   }
 }
 
@@ -524,8 +568,30 @@ function pickSeed() {
   return (Date.now() ^ ((performance.now() * 1000) | 0)) | 0; // nouvelle à chaque partie hors debug
 }
 
+//#region e6:C2
+/**
+ * § E6.C2 (G1) — fin de la partie fixée à son départ (resetAll) : PARTIE_C2.vagues, ou l'Initiation (10 vagues) tant
+ * qu'elle n'est pas gagnée sur ce profil. Forçage : ?initiation=faite | afaire (avec ?debug), ou PARTIE_C2.initiation.forcer
+ * (SR_REGLAGES). Un record d'avant C2 qui atteint initiation.recordSuffit vaut Initiation faite (⚑ Femz).
+ */
+function partieC2() {
+  const I = PARTIE_C2.initiation;
+  const f = forcerInitiationC2(game.debug ? params.get(I.urlParam) : null);
+  const b = game.best;
+  const faite = f !== null ? f : meta.initiationFaite() || (I.recordSuffit > 0 && b !== null && b.wave >= I.recordSuffit);
+  game.derniereVague = derniereVagueC2(faite);
+  game.initiation = PARTIE_C2.actif && I.actif && !faite;
+  game.victoire = null;
+  game.tempsTotal = 0;
+  game.tempsVictoire = 0; // § E6.C2b
+  game.bossFinalApparu = false; // § E6.BOSS
+}
+//#endregion e6:C2
+
 function resetAll() {
   meta.applyToRun(); // § E4.A.5 : verrous de la méta figés pour la partie, AVANT les tirages (agents, chests, items, utilities)
+  partieC2(); // § E6.C2 : 30 vagues, ou Initiation de 10 si elle n'est pas gagnée
+  purge.reset(); // § E6.C2b
   game.returnState = null;
   game.phase = null;
   game.countdown = 0;
@@ -537,6 +603,7 @@ function resetAll() {
   banArmed = false; // § E2.D
   run.seed = pickSeed();
   run.time = 0;
+  run.tempsU7 = 0; // § E6.U7 (avant weapons.reset : l'arme de départ est prise à 0)
   run.kills = 0;
   seedRandom(run.seed);
   defis.reset(); // § E4.A : compteurs de la partie à zéro, base des cumuls relue dans la méta
@@ -614,7 +681,7 @@ function pisteVoulue() {
     case STATE.SHOP:
       return 'decryptage';
     case STATE.GAMEOVER:
-      return 'segfault';
+      return game.victoire !== null ? PARTIE_C2.piste : 'segfault'; // § E6.C2 : écran de victoire
     case STATE.COUNTDOWN:
       return isBossWave(run.wave + 1) ? 'boss' : 'vague';
     case STATE.PLAYING:
@@ -647,6 +714,7 @@ function enterTitle() {
   titleView.deplacement = game.settings.deplacement;
   titleView.flashs = game.settings.flashs; // § E5.X5
   titleView.sensibilite = game.settings.sensibilite; // § E5.AG
+  titleView.fov3p = game.settings.fov3p; // § E6.CAM3P
   fillTitleLoading();
   ui.setScreen(SCREEN.TITLE, titleView);
   afficherMenu();
@@ -665,6 +733,7 @@ function afficherMenu() {
 function cacherMenu() {
   if (menu === null) return;
   menu.cacher();
+  if (menu.decorCacher) menu.decorCacher(); // § E6.U1 : cibles plein écran du décor 3D libérées pendant la partie
   render.setAdaptivePaused(false);
 }
 
@@ -720,7 +789,7 @@ function launch() {
   }
   lancementDemande = null;
   memoire.attente(false);
-  fermerVitrine(); // Écran Agents : partie lancée depuis la fiche (rien si elle n'est pas ouverte)
+  fermerVitrine(); // Écran Agents : partie lancée depuis la page (rien si la vitrine n'est pas ouverte)
   cacherMenu();
   audio.setAmbiance(AUDIO.ambiance.gain, MENU.son.fonduLancement); // nappe ramenée au niveau du jeu
   resetAll();
@@ -730,10 +799,10 @@ function launch() {
 }
 
 /**
- * T2 (Écran Agents, tâche 5) : l'écran Agents s'ouvre depuis le titre (« Jouer ») ou le Noyau (onglet Agents, récompense
- * « agent » ou « skin » de l'onglet Succès). Sans agent : la grille, carte du dernier agent joué visée ; avec un agent a :
- * sa fiche (skinKey visé s'il existe, sinon le skin choisi). Écran pleine page : la scène derrière n'est pas rendue (F14).
- * Rend faux hors de l'état d'origine attendu.
+ * T2 (Écran Agents ; une page depuis § E6.U5) : l'écran Agents s'ouvre depuis le titre (« Jouer ») ou le Noyau (onglet
+ * Agents, récompense « agent » ou « skin » de l'onglet Succès). Il montre l'agent a s'il est donné, sinon le dernier agent
+ * joué ; skinKey visé s'il est un skin de l'agent, sinon son skin choisi. La vitrine 3D est ouverte tout de suite (le
+ * décor 3D des menus est rendu derrière, F14). Rend faux hors de l'état d'origine attendu.
  */
 function agentsOuvrir(origine, a, skinKey) {
   const noyau = origine === 'noyau';
@@ -741,23 +810,23 @@ function agentsOuvrir(origine, a, skinKey) {
   if (noyau) ongletNoyau = ui.hubOnglet();
   setState(STATE.AGENT);
   agentDeDepart(); // § E4.B : un déblocage gagné à la partie précédente rend l'agent choisissable tout de suite
-  const fiche = Number.isInteger(a) && a >= 0 && a < AGENT_COUNT;
+  const donne = Number.isInteger(a) && a >= 0 && a < AGENT_COUNT;
   agentView.origine = noyau ? 'noyau' : 'titre';
-  agentView.vue = fiche ? 'fiche' : 'grille';
-  agentView.agent = fiche ? a : agents.getAgent();
-  agentView.skinVise = fiche ? skinVise(agentView.agent, skinKey) : null;
+  agentView.agent = donne ? a : agents.getAgent();
+  agentView.skinVise = skinVise(agentView.agent, skinKey);
+  agentView.skinDemande = donne && skinsDe(AGENTS[agentView.agent].key).includes(skinKey);
   agentView.best = game.best;
   agentMove.fill(0);
-  if (menu !== null) menu.cacher(); // tâche 7 : écran plein écran opaque — l'écran titre (et sa vitrine) est caché
+  if (menu !== null) menu.cacher(); // tâche 7 : écran plein écran — l'écran titre (et sa vitrine) est caché
   ui.setScreen(SCREEN.AGENT, agentView);
-  if (fiche) ficheVitrine();
+  ficheVitrine();
   return true;
 }
 
 /**
- * Fiche (tâche 6) : la vitrine 3D montre agentView.agent — en silhouette s'il est verrouillé ou si le skin visé l'est.
- * Son modèle est lu s'il n'est pas là (état « Chargement » de la vitrine jusqu'à son arrivée, agentsTraiter le garde).
- * Hors image (ouverture de la fiche, skin visé).
+ * Page Agents (tâche 6, § E6.U5) : la vitrine 3D montre agentView.agent — en silhouette s'il est verrouillé ou si le skin
+ * visé l'est. Son modèle est lu s'il n'est pas là (état « Chargement » de la vitrine jusqu'à son arrivée, agentsTraiter
+ * le garde). Hors image (ouverture de la page, agent montré, skin visé).
  */
 function ficheVitrine() {
   const a = agentView.agent;
@@ -772,7 +841,7 @@ function ficheVitrine() {
   pauseAgent.openVitrine(a, { cadre: 'fiche', verrou, toile: ui.agentsToile(), skin });
 }
 
-/** Fiche fermée (retour à la grille, partie lancée) : vitrine fermée, modèle de son agent libéré s'il n'est pas celui de la partie. */
+/** Page Agents quittée (Retour, partie lancée) : vitrine fermée, modèle de son agent libéré s'il n'est pas celui de la partie. */
 function fermerVitrine() {
   pauseAgent.closeVitrine();
   libererVitrine();
@@ -781,7 +850,7 @@ function fermerVitrine() {
   demanderModeleAgent(); // le skin choisi dans la fiche : le modèle de l'agent de la partie le porte (titre, partie)
 }
 
-/** § E5.K : le modèle gardé pour la fiche (agent ≠ celui de la partie) est rendu (données, puis glTF du cache). */
+/** § E5.K : le modèle gardé pour la page Agents (agent ≠ celui de la partie) est rendu (données, puis glTF du cache). */
 function libererVitrine() {
   const a = agentVitrine;
   if (a < 0) return;
@@ -791,7 +860,7 @@ function libererVitrine() {
   }
 }
 
-/** Skin regardé dans la fiche de l'agent a : skinKey s'il est un skin de l'agent, sinon son skin choisi. */
+/** Skin regardé sur la page de l'agent a : skinKey s'il est un skin de l'agent, sinon son skin choisi. */
 function skinVise(a, skinKey) {
   const k = AGENTS[a].key;
   return skinsDe(k).includes(skinKey) ? skinKey : meta.skinChoisi(k);
@@ -802,29 +871,34 @@ function agentGarde() {
   return game.state === STATE.AGENT && game.stateTime >= AGENT_SCREEN.guardSeconds;
 }
 
-/** Grille → fiche de l'agent a (verrouillé compris : on la regarde ; « Jouer » y reste refusé). */
+/**
+ * § E6.U5 : la page montre l'agent a (clic sur sa carte, flèches) — dans la même page, verrouillé compris (on le regarde ;
+ * « Jouer » y reste refusé). Son skin choisi est visé ; la vitrine change d'agent. Vrai si a est montré.
+ */
 function agentFiche(a) {
   if (!agentGarde() || !(Number.isInteger(a) && a >= 0 && a < AGENT_COUNT)) return false;
-  agentView.vue = 'fiche';
+  audio.play(SFX.UI_CLICK);
+  if (a === agentView.agent) return true;
   agentView.agent = a;
   agentView.skinVise = skinVise(a);
-  audio.play(SFX.UI_OPEN);
   ui.refreshScreen(agentView);
   ficheVitrine();
   return true;
 }
 
 /**
- * Fiche : clic / Entrée sur la vignette du skin skinKey de l'agent a. Débloqué : il devient le skin choisi (gardé dans la
- * sauvegarde) et la vitrine le montre — vrai. Verrouillé : il est seulement VISÉ (sa condition s'affiche, l'agent en
- * silhouette, « Jouer » part avec le skin choisi et le dit) — faux. Skin inconnu, autre agent que celui de la fiche : faux.
+ * Rangée « Skins » : clic / Entrée sur la vignette du skin skinKey de l'agent a. Débloqué : il devient le skin choisi
+ * (gardé dans la sauvegarde) et la vitrine le montre — vrai. Verrouillé (ou agent verrouillé) : il est seulement VISÉ (sa condition s'affiche,
+ * l'agent en silhouette, « Jouer » part avec le skin choisi et le dit) — faux. Skin inconnu, autre agent que celui
+ * montré : faux.
  */
 function agentSkin(a, skinKey) {
-  if (!agentGarde() || agentView.vue !== 'fiche' || a !== agentView.agent) return false;
+  if (!agentGarde() || a !== agentView.agent) return false;
   const k = AGENTS[a].key;
   if (!skinsDe(k).includes(skinKey)) return false;
   agentView.skinVise = skinKey;
-  const choisi = meta.choisirSkin(k, skinKey);
+  // § E6.U5 : un agent verrouillé n'a aucun skin choisissable (on regarde seulement)
+  const choisi = !meta.agentVerrouille(a) && meta.choisirSkin(k, skinKey);
   audio.play(SFX.UI_CLICK);
   ui.refreshScreen(agentView);
   ficheVitrine();
@@ -848,17 +922,14 @@ function agentJouer(a) {
   return true;
 }
 
-/** « Retour » (Échap) : fiche → grille (sa carte visée) ; grille → titre, ou Noyau sur l'onglet ouvert avant. */
+/**
+ * « Retour » (Échap) : la page se ferme — retour au titre, ou au Noyau sur l'onglet ouvert avant (§ E6.U5 : plus de
+ * fiche à replier dans la grille). La vitrine est fermée d'abord (le titre rouvre la sienne).
+ */
 function agentRetour() {
   if (game.state !== STATE.AGENT) return false;
   audio.play(SFX.UI_CLICK);
-  if (agentView.vue === 'fiche') {
-    agentView.vue = 'grille';
-    agentView.skinVise = null;
-    fermerVitrine();
-    ui.refreshScreen(agentView);
-    return true;
-  }
+  fermerVitrine();
   if (agentView.origine === 'noyau') enterHub(ongletNoyau);
   else enterTitle();
   return true;
@@ -962,6 +1033,7 @@ function pause(vue) {
   pauseView.deplacement = game.settings.deplacement;
   pauseView.flashs = game.settings.flashs; // § E5.X5
   pauseView.sensibilite = game.settings.sensibilite; // § E5.AG
+  pauseView.fov3p = game.settings.fov3p; // § E6.CAM3P
   pauseView.layout = input.getLayout();
   pauseView.vue = vue === 'fiche' ? 'fiche' : 'menu';
   ui.setScreen(SCREEN.PAUSE, pauseView);
@@ -1098,6 +1170,7 @@ function enterChest(returnState) {
   const v = chests.roll();
   v.banishing = false;
   chestGuard = v.revealSeconds;
+  PROTECTION_COFFRE[0] = COFFRE2.v2.actif && COFFRE2.v2.protection ? 1 : 0; // § E6.COFFRE2 : jusqu'au dernier choix
   ui.setScreen(SCREEN.CHEST, v);
   audio.play(SFX.CHEST_OPEN);
 }
@@ -1116,11 +1189,71 @@ function afterChest() {
     return;
   }
   // T18 : retour à l'état interrompu, stateTime et phase restaurés (comme T8)
+  PROTECTION_COFFRE[0] = 0; // § E6.COFFRE2 : dernier choix fait, l'agent n'est plus protégé
   game.state = game.returnState;
   game.stateTime = savedStateTime;
   game.returnState = null;
   ui.setScreen(SCREEN.NONE);
 }
+
+//#region e6:COFFRE2
+// § E6.COFFRE2 — coffre v2 : Ouvrir (après le verrou de saisie), puis chaque lot révélé est pris ou banni. Le temps est
+// celui de l'écran (ui-coffre2.js, temps réel comme la roulette d'avant) ; Entrée agit sur le bouton qui a le focus et
+// ne passe JAMAIS la roulette (Femz, 01/12).
+function coffreV2() {
+  return game.state === STATE.CHEST && coffre2.actif();
+}
+
+function coffreOuvrir() {
+  if (!coffreV2() || !coffre2.ouvrir()) return false;
+  audio.play(SFX.UI_CLICK);
+  return true;
+}
+
+function coffreSuite(k, banni) {
+  if (!chests.getView().open) afterChest(); // dernier lot choisi : coffre suivant, ou retour à la partie
+  else coffre2.apresChoix(k, banni);
+}
+
+function coffrePrendre() {
+  if (!coffreV2() || !coffre2.enChoix()) return PICK.CLOSED;
+  const k = coffre2.lotCourant();
+  const r = chests.prendreLotV2(k);
+  if (r !== PICK.OK) {
+    audio.play(SFX.BUY_DENIED);
+    return r;
+  }
+  audio.play(SFX.CHEST_PICK);
+  coffreSuite(k, false);
+  return r;
+}
+
+function coffreBannir() {
+  if (!coffreV2() || !coffre2.enChoix()) return PICK.CLOSED;
+  const k = coffre2.lotCourant();
+  const r = chests.bannirLotV2(k);
+  if (r !== PICK.OK) {
+    audio.play(SFX.BUY_DENIED);
+    return r;
+  }
+  audio.play(SFX.BANISH);
+  coffreSuite(k, true);
+  return r;
+}
+
+/** Entrée (ou clic sur le bouton qui a le focus) : le bouton qui a le focus. */
+function coffreActiver() {
+  const f = coffre2.focusCle();
+  if (f === coffre2.FOCUS_OUVRIR) return coffreOuvrir();
+  if (f === coffre2.FOCUS_BANNIR) return coffreBannir() === PICK.OK;
+  return coffrePrendre() === PICK.OK;
+}
+const coffreMove = new Int8Array(1);
+actions.coffreOuvrir = coffreOuvrir;
+actions.coffrePrendre = coffrePrendre;
+actions.coffreBannir = coffreBannir;
+actions.coffreActiver = coffreActiver;
+//#endregion e6:COFFRE2
 
 /** Prend le lot k. force (debug, choix automatique) : sans attendre la fin de la roulette. */
 function takeLot(k, force = false) {
@@ -1310,7 +1443,7 @@ function skipChoice() {
 /** Arme ou désarme le bannissement (touche B, bouton « Bannir »). false : pas en LEVELUP, ou plus de bannissement. */
 function armBanishChoice() {
   if (game.state !== STATE.LEVELUP) return false;
-  if (!banArmed && run.banishes <= 0) {
+  if (!banArmed && progression.banishesLeft() <= 0) { // § E6.C3 : compteur des cartes en mode C3
     audio.play(SFX.BUY_DENIED);
     return false;
   }
@@ -1417,11 +1550,35 @@ actions.setSensibilite = setSensibilite;
 function setDeplacement(cle) {
   if (!REGLAGES.deplacement.some((g) => g.key === cle)) return false;
   game.settings.deplacement = cle;
-  input.setModeSouris(cle === 'souris');
-  camera.setOrbite(cle === 'souris'); // § E5.AB.2 : Clavier → le lacet revient à CAMERA.yawDeg
+  appliquerDeplacement(); // § E6.CAM3P
   saveSettings();
   return true;
 }
+
+//#region e6:CAM3P
+/**
+ * § E6.CAM3P : réglage « Déplacement » appliqué à l'entrée et à la caméra — « 3p » = 3e personne (la souris tourne la
+ * caméra comme en Caméra libre, plus le tangage), « souris » = ancienne Caméra libre, « clavier » = Vue fixe (LoL).
+ */
+function appliquerDeplacement() {
+  const cle = game.settings.deplacement;
+  const p3 = cle === CAM3P.cle;
+  input.setModeSouris(cle === 'souris' || p3);
+  input.setMode3P(p3);
+  camera.setMode3P(p3); // AVANT setOrbite : la base 3P est prête quand la perspective s'allume
+  camera.setOrbite(cle === 'souris' || p3); // § E5.AB.2 : Vue fixe → le lacet revient à CAMERA.yawDeg
+}
+
+/** § E6.CAM3P : réglage « Champ de vision » (ouverture verticale, °). */
+function setFov3P(v) {
+  if (!camera.setFov3P(v)) return false;
+  game.settings.fov3p = camera.getFov3P();
+  saveSettings();
+  return true;
+}
+actions.setFov3P = setFov3P;
+let dist3pSauvee = 0; // distance de la 3P au dernier enregistrement (la molette la change en combat : JSON hors combat)
+//#endregion e6:CAM3P
 
 /** « Graphismes » : clé de REGLAGES.graphismes (auto, elevee, moyenne, basse). */
 function setGraphismes(cle) {
@@ -1483,9 +1640,10 @@ function basculer() {
     disquette.endWave();
   }
   defis.onWaveTick();
-  if (PALIERS_VAGUES.soinBascule > 0) {
+  const partSoin = soinBasculeC7(); // § E6.C7 (G11) : 10 % au lieu de 25 % (PALIERS_VAGUES.soinBascule si C7 est éteint)
+  if (partSoin > 0) {
     // § E5.V (Femz, 20/11) : soin à chaque bascule ; § E5.X7 (H6) : dit dans le récap (« Nouvelle vague · +N PV », PV réels)
-    const soin = Math.round(player.heal(PALIERS_VAGUES.soinBascule * P.maxHp));
+    const soin = Math.round(player.heal(partSoin * P.maxHp));
     if (soin > 0) {
       ramassage.RAM_N[RECAP_T.SOIN_VAGUE]++;
       ramassage.RAM_I[RECAP_T.SOIN_VAGUE] += soin;
@@ -1504,6 +1662,7 @@ function basculer() {
 let tempsVagueTerminal = 0;
 function ouvrirTerminal() {
   terminal.utiliser();
+  defis.onTerminal(); // § E6.C12 (ligne isolée) : un terminal utilisé de plus (succès « Client régulier », stats.terminaux)
   horsCombat();
   game.shopOrigine = 'terminal';
   tempsVagueTerminal = game.stateTime;
@@ -1602,15 +1761,98 @@ function enterGameOver() {
   overView.wave = run.wave;
   overView.kills = run.kills;
   overView.level = run.level;
-  overView.time = run.time;
+  overView.time = PARTIE_C2.actif ? game.tempsTotal : run.time; // § E6.C2 : le temps total du HUD (actif = false : temps de jeu)
   overView.best = game.best;
   overView.isNewBest = isNewBest;
   overView.bilan = bilanVue(lastRun); // § E4.C : bilan par arme et Cycles gagnés (hors combat)
   overView.cause = causeVue(); // § E5.Q (C2) : ce qui a détruit le héros (hors combat)
+  overView.victoire = null; // § E6.C2 : défaite
+  overView.purge = null; // § E6.C2b
   ui.setScreen(SCREEN.GAMEOVER, overView);
   // « Nouveau record » ne sonne qu'une fois par partie : déjà joué au dépassement, le game over joue son propre son.
   audio.play(isNewBest && !game.recordBeaten ? SFX.NEW_BEST : SFX.GAME_OVER);
 }
+
+//#region e6:C2
+/**
+ * § E6.C2 (G1) : victoire — le boss de la dernière vague (30, ou 10 en Initiation) est détruit. Même écran que la défaite
+ * (STATE.GAMEOVER : jeu figé, Rejouer / Menu, bilan et Pixelz), titre « Victoire ». La dernière vague compte comme
+ * terminée (Pixelz de la vague, succès), la partie est comptée (issue « victoire » au journal), l'Initiation gagnée
+ * débloque la partie complète. C2b : PARTIE_C2.apres = 'purge' lancera la Purge ici au lieu de l'écran.
+ */
+function enterVictoire() {
+  game.victoire = game.initiation ? 'initiation' : 'partie';
+  defis.onWaveTick(); // la dernière vague est terminée : elle paie (META.bareme) et compte pour les succès de vague
+  const purgeOuverte = !game.initiation && purgeC2b(meta.purgeDebloquee()); // § E6.C2b : lu AVANT marquerVictoire (1re victoire : pas de Purge)
+  if (game.initiation) meta.marquerInitiation();
+  else meta.marquerVictoire(); // § E6.C11b : la 1re victoire (partie complète) donne Résurrection (parVictoire)
+  //#region e6:C2b
+  // § E6.C2b (G8) : la Purge arrive ; l'écran de victoire s'ouvre quand elle finit (ecranVictoire). Le héros reste en jeu.
+  if (purgeOuverte) {
+    game.tempsVictoire = game.tempsTotal;
+    boss.clearHazards();
+    events.clear();
+    terminal.forceDepart();
+    defis.victoireAvantPurge();
+    purge.demarrer();
+    return;
+  }
+  //#endregion e6:C2b
+  game.tempsVictoire = game.tempsTotal;
+  ecranVictoire();
+}
+
+//#region e6:BOSS
+/**
+ * § E6.BOSS : le Marionnettiste est apparu (crochet boss.surBossFinalApparu) — « ultra dur, comme VS » : la partie est GAGNÉE à
+ * son arrivée (vague 30 payée, victoire inscrite, issue « victoire » même si l'on quitte) ; il EST la Purge (purge.demarrerBoss :
+ * temps tenu, multiplicateur de Pixelz) ; l'écran de victoire s'ouvre à la mort du héros ou à la sienne (l'exploit).
+ */
+function enterVictoireBoss() {
+  game.bossFinalApparu = false;
+  game.victoire = 'partie';
+  defis.onWaveTick();
+  meta.marquerVictoire();
+  game.tempsVictoire = game.tempsTotal;
+  events.clear();
+  terminal.forceDepart();
+  defis.victoireAvantPurge();
+  purge.demarrerBoss();
+}
+//#endregion e6:BOSS
+
+/** § E6.C2 : écran de victoire (directement, ou à la fin de la Purge, § E6.C2b). */
+function ecranVictoire() {
+  horsCombat();
+  terminal.forceDepart();
+  setState(STATE.GAMEOVER);
+  game.returnState = null;
+  game.phase = null;
+  game.countdown = 0;
+  ui.setCountdown(0);
+  boss.clearHazards();
+  events.clear();
+  const lastRun = defis.finishRunVictoire(purge.multiplicateur()); // § E6.C2b : Pixelz × multiplicateur de la Purge (1 sans Purge)
+  const b = game.best;
+  const isNewBest = game.recordBeaten || !b || run.wave > b.wave || (run.wave === b.wave && run.kills > b.kills);
+  if (isNewBest) {
+    game.best = { wave: run.wave, kills: run.kills, level: run.level, time: run.time };
+    saveBest();
+  }
+  overView.wave = run.wave;
+  overView.kills = run.kills;
+  overView.level = run.level;
+  overView.time = PARTIE_C2.actif ? game.tempsTotal : run.time; // § E6.C2 : le temps total du HUD (actif = false : temps de jeu)
+  overView.best = game.best;
+  overView.isNewBest = isNewBest;
+  overView.bilan = bilanVue(lastRun);
+  overView.cause = null;
+  overView.victoire = game.victoire;
+  overView.purge = purge.resultat(); // § E6.C2b : null sans Purge
+  ui.setScreen(SCREEN.GAMEOVER, overView);
+  audio.play(PARTIE_C2.son);
+}
+//#endregion e6:C2
 
 /** F4 : touches selon l'état (§ D.3). Une touche n'agit que sur son front montant. */
 function handleKeys() {
@@ -1670,18 +1912,19 @@ function handleKeys() {
       if (input.pressed(ACTION.CHOICE_1)) chooseBonus(0);
       else if (input.pressed(ACTION.CHOICE_2)) chooseBonus(1);
       else if (input.pressed(ACTION.CHOICE_3)) chooseBonus(2);
+      else if (input.pressed(ACTION.CHOICE_4)) chooseBonus(3); // § E6.C3 : 4e carte (Chance)
       else if (input.pressed(ACTION.REROLL)) rerollChoices(); // § E2.D : R relance, X passe, B arme le bannissement
       else if (input.pressed(ACTION.SKIP)) skipChoice();
       else if (input.pressed(ACTION.BANISH)) armBanish();
       break;
-    case STATE.AGENT: { // Écran Agents : flèches (focus), Entrée (élément visé), Échap = Retour ; aucune touche dédiée
+    case STATE.AGENT: { // Écran Agents (une page, § E6.U5) : flèches (focus), Entrée (élément visé), Échap = Retour ; aucune touche dédiée
       const mx = input.getMoveX();
       const my = input.getMoveY();
       const fx = mx !== 0 && mx !== agentMove[0] ? mx : 0;
       const fy = my !== 0 && my !== agentMove[1] ? -my : 0; // getMoveY : +1 = haut ; l'écran : +1 = vers le bas
       agentMove[0] = mx;
       agentMove[1] = my;
-      if (!agentGarde()) break;
+      if (game.stateTime < AGENT_SCREEN.guardSeconds) break; // garde d'ouverture
       if (input.pressed(ACTION.PAUSE)) agentRetour();
       else if (input.pressed(ACTION.CONFIRM)) ui.agentsConfirmer();
       else if (fx !== 0) ui.agentsBouger(fx, 0);
@@ -1689,6 +1932,19 @@ function handleKeys() {
       break;
     }
     case STATE.CHEST: // § E2.C : 1 / 2 / 3 prennent un lot, Entrée passe l'animation, R relance, X passe, B bannit ; Échap ignoré
+      //#region e6:COFFRE2
+      if (coffre2.actif()) {
+        // coffre v2 : flèches gauche / droite = focus ; Entrée = le bouton qui a le focus ; 1 = Prendre ; B = Bannir
+        const mx = input.getMoveX();
+        const fx = mx !== 0 && mx !== coffreMove[0] ? mx : 0;
+        coffreMove[0] = mx;
+        if (input.pressed(ACTION.CONFIRM)) coffreActiver();
+        else if (input.pressed(ACTION.CHOICE_1)) coffrePrendre();
+        else if (input.pressed(ACTION.BANISH)) coffreBannir();
+        else if (fx !== 0) coffre2.focus(fx);
+        break;
+      }
+      //#endregion e6:COFFRE2
       if (input.pressed(ACTION.CHOICE_1)) chestKey(0);
       else if (input.pressed(ACTION.CHOICE_2)) chestKey(1);
       else if (input.pressed(ACTION.CHOICE_3)) chestKey(2);
@@ -1765,7 +2021,19 @@ function postSim(realDt) {
     }
     case STATE.PLAYING:
       if (!P.alive) {
-        if (mortClaire.PHASE[0] !== mortClaire.RALENTI) enterGameOver(); // T4 (priorité 1) ; § E5.AK : après le ralenti (solo)
+        if (mortClaire.PHASE[0] !== mortClaire.RALENTI) {
+          if (purge.active()) {
+            purge.terminer(purge.FIN.MORT); // § E6.C2b : mourir dans la Purge n'est pas une défaite — écran de victoire
+            ecranVictoire();
+          } else enterGameOver(); // T4 (priorité 1) ; § E5.AK : après le ralenti (solo)
+        }
+      } else if (purge.finie()) {
+        ecranVictoire(); // § E6.C2b : Purge plafonnée (dureeMax) ou poursuivant détruit ; § E6.BOSS : Marionnettiste détruit
+      } else if (game.bossFinalApparu && !purge.active() && !game.initiation) {
+        enterVictoireBoss(); // § E6.BOSS : le Marionnettiste est apparu — la partie est gagnée, il devient la Purge
+      } else if (!purge.active() && game.derniereVague > 0 && run.wave === game.derniereVague && (waves.bossVaincu() || waves.isCleared())) {
+        // (=== : un saut de vague des tests, setNextWave, au-delà de la dernière laisse la partie continuer comme avant C2)
+        enterVictoire(); // § E6.C2 (priorité 2) : le boss de la dernière vague est détruit — victoire (Initiation : vague 10)
       } else if (waves.isCleared() && !isPauseWave(run.wave) && !game.pauseForcee) {
         basculer(); // § E5.V (priorité 2) : la vague suivante démarre dans cette image, rien n'est figé ni retiré
       } else if (waves.isCleared()) {
@@ -1892,6 +2160,7 @@ function simulate(dt) {
   player.update(dt); // S2
   soinHeros.update(dt); // S2 bis (§ E5.Q, B14) : lueur verte, « +N », éclat de la barre — soins de l'image précédente
   waves.update(dt); // S3
+  purge.update(dt); // S3 ter (§ E6.C2b) : la Purge après la victoire — poursuivant, nuée, paliers, plafond
   events.update(dt); // S3 bis : événements de vague (§ E1.C) — déclenchement au chrono, essaim, frappes, panne, anneau, capsule
   grid.rebuild(); // S4 : (1) avant le déplacement — sert à la séparation
   enemies.update(dt); // S5
@@ -1983,6 +2252,8 @@ function runFrame(frameMs, realDt) {
   // § E1.S : le chrono de la vague compte le temps RÉEL — il reçoit ici ce que la simulation n'a pas eu (arrêt sur
   // image, ralenti) ; les deux durées sont passées telles quelles (aucun flottant créé pour l'appel, § V).
   if (s === STATE.PLAYING && realDt > simDt) waves.advanceClock(realDt, simDt);
+  if (s === STATE.PLAYING && waves.enCours()) game.tempsTotal += realDt; // § E6.C2 (G1) : temps total (réel, vague en cours ; pas en bac à sable)
+  run.tempsU7 = PARTIE_C2.actif ? game.tempsTotal : run.time; // § E6.U7 : le temps de la partie affiché (prise des armes, rythme B)
   //#region e5:AK-mort-claire
   mortClaire.DT[0] = realDt; // § E5.AK : dt lu dans un tableau typé (§ V)
   mortClaire.update(); // coup mortel vu, ralenti, robot suivi, camera.REGARD — chaque image, avant les transitions
@@ -1992,7 +2263,10 @@ function runFrame(frameMs, realDt) {
   //#region e5:AB-camera-3p
   verrou.update(); // § E5.AB.5 : verrou pris en partie, rendu ailleurs (après les transitions d'état de l'image)
   // § E5.AB.2 : la caméra lit input.ROTATION elle-même (lierRotation) ; hors partie, les écarts sont jetés
-  if (game.state !== STATE.PLAYING && game.state !== STATE.WAVE_CLEAR && game.state !== STATE.COUNTDOWN) input.ROTATION[0] = 0;
+  if (game.state !== STATE.PLAYING && game.state !== STATE.WAVE_CLEAR && game.state !== STATE.COUNTDOWN) {
+    input.ROTATION[0] = 0;
+    input.ROTATION[1] = 0; // § E6.CAM3P
+  }
   //#endregion e5:AB-camera-3p
   camera.update(realDt); // F9
   world.update(realDt); // F10
@@ -2043,13 +2317,17 @@ function runFrame(frameMs, realDt) {
   // uni tant qu'il n'est pas arrivé
   if (game.state === STATE.AGENT) {
     // Écran Agents : plein écran sur fond peint OPAQUE — la scène derrière (titre, Noyau) n'est pas rendue ; seule la
-    // vitrine 3D de la fiche l'est (rien si fermée)
+    // vitrine 3D de la fiche l'est (rien si fermée). § E6.U1 : fiche ouverte → le décor 3D des menus est rendu derrière
+    // (après la vitrine, qui a déjà recopié l'agent dans sa toile) ; grille : son fond précalculé, rien de plus
     pauseAgent.renderVitrine(realDt);
+    if (menu !== null && menu.decorImage && pauseAgent.vitrineFiche()) menu.decorImage(realDt);
     render.noteFrame();
   } else if (game.state === STATE.TITLE || game.state === STATE.HUB) { // § E4.B : l'écran titre (fond peint, vitrine) reste derrière le hub
     pauseAgent.renderVitrine(realDt); // tâche 7 : l'agent choisi de l'écran titre (cadre titre) ; rien si fermée
     if (menu !== null) {
-      menu.image(realDt); // accueil : poussière (le fond est un calque CSS) ; outil : la scène 3D
+      // § E6.U1 : décor 3D non rendu derrière le Noyau tant que sa planche est opaque (VITRINE.decor3d.noyau)
+      if (menu.decorSaute) menu.decorSaute[0] = game.state === STATE.HUB && !VITRINE.decor3d.noyau ? 1 : 0;
+      menu.image(realDt); // accueil : poussière et décor 3D (§ E6.U1 ; repli : fond peint en calque CSS) ; outil : la scène 3D
       render.noteFrame();
     } else render.clearScreen();
   } else {
@@ -2079,6 +2357,7 @@ function poserModeles() {
   player.setModele(d.heros, d.agents); // un modèle par agent (fusion agents-modeles), posé hors combat
   enemies.setModeles(d.robots);
   boss.setModele(d.boss.corps, d.boss.chaud, d.boss.complet); // après enemies : boss-anim reprend le modèle du drone
+  if (d.boss.final) boss.setModeleFinal(d.boss.final); // § E6.BOSS : le Marionnettiste
   shop.setModele(d.marchand);
   modelesInfo.ms = d.ms;
   game.modeles = 'pret';
@@ -2329,6 +2608,12 @@ async function boot() {
   progression.init(ctx);
   agents.init(ctx); // § E2.D
   waves.init(ctx);
+  purge.init(ctx); // § E6.C2b
+  // § E6.BOSS : crochet « boss final apparu » — la partie est gagnée à l'APPARITION du Marionnettiste (inscrite à l'image
+  // suivante, dans l'automate de PLAYING) ; les futurs paliers de difficulté s'inscriront ici aussi
+  boss.surBossFinalApparu.push(() => {
+    game.bossFinalApparu = true;
+  });
   shop.init(ctx);
   ctx.terminal = terminal; // § E5.V (lu par ui.js : flèche de bord d'écran, piste du palier)
   ctx.libelleInteragir = inviteInteragir.libelle; // § E5.V tâche 7 : touche réelle dans « Terminal posé [E] »
@@ -2432,6 +2717,9 @@ async function boot() {
   prechaufferSansBloquer(); // 20/11 : sans bloquer la page (puis prewarm + portrait de la pause, quand c'est prêt)
   loadSave();
   if (migrationDeplacement) saveSettings(); // § E5.AB.13 : la marque est écrite tout de suite (la migration ne rejoue jamais)
+  //#region e6:CAM3P
+  if (params.get(CAM3P.url.param) === CAM3P.url.valeur) game.settings.deplacement = CAM3P.cle; // ?cam=3p
+  //#endregion e6:CAM3P
   // § E4.A : sans ?debug, la méta du stockage ; en ?debug, ?meta=tout (défaut : tout débloqué, rien d'écrit),
   // vierge, depart, ou stockage (tests de persistance)
   meta.load(game.debug ? params.get(META.urlParam) || META.debugDefaut : null);
@@ -2465,8 +2753,12 @@ async function boot() {
   audio.setSfxVolume(game.settings.sfx); // réglages de Femz (21/11)
   audio.setMusiqueVolume(game.settings.musique);
   render.setGraphismes(REGLAGES.graphismes.find((g) => g.key === game.settings.graphismes).niveau);
-  input.setModeSouris(game.settings.deplacement === 'souris'); // déplacement à la souris (Femz, 21/11)
-  camera.setOrbite(game.settings.deplacement === 'souris'); // § E5.AB : caméra derrière l'agent
+  //#region e6:CAM3P
+  camera.setFov3P(game.settings.fov3p); // § E6.CAM3P : champ de vision et distance enregistrés (bornés)
+  camera.setDistance3P(game.settings.dist3p, true);
+  dist3pSauvee = camera.getDistance3P();
+  appliquerDeplacement(); // 3e personne, ancienne Caméra libre ou Vue fixe (§ E5.AB)
+  //#endregion e6:CAM3P
   camera.lierRotation(input.ROTATION); // § E5.AB.2
   CONFORT_FLASHS.reduits = game.settings.flashs === 'reduits'; // § E5.X5 : réglage sauvé
   SENSIBILITE_SOURIS.mul = game.settings.sensibilite; // § E5.AG : réglage sauvé

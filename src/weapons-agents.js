@@ -50,6 +50,14 @@ import { MARTEAU_COMBO } from './config.js'; // § E5.F.13 : combo du marteau (2
 import { FRAPPE_OMBRE } from './config.js'; // § E5.AM : frappe automatique, ombre de l'agent
 import * as ombre from './ombre-frappe.js'; // § E5.AM
 import { OMBRE } from './ombre-frappe.js';
+//#region e6:R1
+// § E6.R1 : cône de tir des lancers (grenades, fumigènes : lobTargets) et du katana qui se réoriente (reaimKatana) ; les
+// salves lancées par weapons.fire (katana, grenades, marteau) ont déjà le filtre allumé par weapons.js
+import { allumer as coneAllumer } from './cone-tir.js';
+import { CONE_TIR_R1, WEAPON_COUNT, WEAPON_KEYS } from './config.js';
+const CONE_W = new Uint8Array(WEAPON_COUNT);
+for (const k of CONE_TIR_R1.armes) if (WEAPON_KEYS.indexOf(k) >= 0) CONE_W[WEAPON_KEYS.indexOf(k)] = 1;
+//#endregion e6:R1
 //#region e5:U-visee-souris
 import { VISEE } from './visee.js'; // § E5.U : visée (§ E5.AM : départage des lignes de la frappe à égalité)
 let fireAccW = null; // weapons.fireAcc (cadence : 1 = prête)
@@ -289,6 +297,7 @@ function lobTargets(w, count, range, ringMul) {
   setArg(A_PX, P.x);
   setArg(A_PZ, P.z);
   setArg(A_R, range);
+  coneAllumer(CONE_W[w]); // § E6.R1 : cône de tir
   let found = grid.findDensest(ARG[A_PX], ARG[A_PZ], ARG[A_R], dens, count < 8 ? count : 8);
   if (w === GRENADE && repTarget !== null && E.aliveByType[ENEMY.REPARATEUR] > 0) {
     // § E5.D : la première grenade tombe sur le réparateur à portée (pas les fumigènes : zone, règle d'avant)
@@ -298,6 +307,7 @@ function lobTargets(w, count, range, ringMul) {
       marquer(t, w);
     }
   }
+  coneAllumer(0);
   if (found === 0) return 0;
   for (let k = found; k < count && k < 8; k++) {
     const a = (k * TAU) / count + S[S_CLOCK];
@@ -488,11 +498,13 @@ function reaimKatana() {
   setArg(A_PX, P.x);
   setArg(A_PZ, P.z);
   setArg(A_R, range * 1.6);
+  coneAllumer(CONE_W[KATANA]); // § E6.R1 : cône de tir
   let t = grid.queryNearest(ARG[A_PX], ARG[A_PZ], ARG[A_R]);
   if (repTarget !== null && E.aliveByType[ENEMY.REPARATEUR] > 0) {
     const r = repPres(P.x, P.z, range); // § E5.D : le réparateur à portée du katana d'abord
     if (r >= 0) t = r;
   }
+  coneAllumer(0);
   if (t < 0) return;
   const dx = E.x[t] - P.x;
   const dz = E.z[t] - P.z;

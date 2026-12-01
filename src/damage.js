@@ -29,6 +29,9 @@ import { UTIL } from './config.js'; // § E3.C
 const UTIL_COMPUTE = UTIL.COMPUTE;
 import * as e3 from './enemies-e3.js'; // § E3.D : scission du diviseur
 import * as defis from './defis.js'; // § E4.A : compteurs des succès (robots détruits par type, élites, boss)
+import * as ascension from './ascension.js'; // § E6.C10 : ferraille des blindés, contrat, Ombre (critique de près, intouchable)
+import { ASC, ASC_OMBRE } from './state.js'; // § E6.C10
+import { PROTECTION_COFFRE } from './state.js'; // § E6.COFFRE2 : agent protégé pendant l'ouverture d'un coffre
 import { BOUCLIER } from './config.js'; // § E4.P : bouclier du blindé (impact atténué, fissure à mi-vie)
 import { COMBAT_GUIDE } from './config.js'; // § E5.N : anneau d'acier sans bouclier (Femz, 21/11)
 import { CAUSE_COUNT } from './config.js'; // § E5.Q (C2) : cause de chaque coup reçu
@@ -36,6 +39,7 @@ import { CAUSE_COUNT } from './config.js'; // § E5.Q (C2) : cause de chaque cou
 // § E5.AJ : résistance aux dégâts de zone (DMG_ZONE) — boss, blindés, élites ; pas les blindés de l'anneau d'acier.
 // Tables lues une fois ; dans hitEnemyF : deux lectures de drapeaux et un multiplicateur constant (aucune allocation).
 import { AOE, DMG_ZONE, ENEMY_KEYS } from './config.js';
+import { BUTIN_B3011 } from './config.js'; // § E6.B3011 : gemme du complément sans butin
 const ZONE_RES = new Uint8Array(ENEMY_COUNT); // 1 : le type résiste aux coups de zone
 for (const k of AOE.types) if (ENEMY_KEYS.indexOf(k) >= 0) ZONE_RES[ENEMY_KEYS.indexOf(k)] = 1;
 const ZONE_ELITE = AOE.elites ? EFLAG.ELITE : 0; // drapeau qui rend résistant, quel que soit le type
@@ -219,6 +223,7 @@ export function hitEnemyF(i, source, flags) {
   // 1. garde
   if (E.alive[i] === 0) return 0;
   if (E.sus[i] !== 0) return 0; // § E3.K : robot reporté en veille entre deux vagues — intouchable
+  if (e3.horsCibleF(i) === 1) return 0; // § E6.C8 : foreuse sous terre — intouchable (C8.enfouieHorsCible)
   const x = E.x[i];
   const z = E.z[i];
   const t = E.type[i];
@@ -260,7 +265,7 @@ export function hitEnemyF(i, source, flags) {
   if ((flags & DMG.NO_CRIT) === 0 && debug.isCritEnabled()) {
     // § E2.D : « Frappe de l'ombre » (+ mods.critNear sur un robot proche du héros), « Réflexe » (dash rechargé plus vite)
     const near = mods.critNear > 0 && (x - P.x) * (x - P.x) + (z - P.z) * (z - P.z) < CRIT_NEAR_D2;
-    if (rand() < PLAYER.critChance + mods.critChanceAdd + (near ? mods.critNear : 0)) {
+    if (rand() < PLAYER.critChance + mods.critChanceAdd + (near ? mods.critNear : 0) || (ASC[ASC_OMBRE] === 1 && near && ascension.critGarantiF() === 1)) { // § E6.C10b : Ombre, critique garanti de près
       amount *= PLAYER.critMul + mods.critMulAdd; // § E2.F : Viseur thermique
       crit = true;
       crits++;
@@ -494,6 +499,7 @@ export function killEnemyF(i, flags) {
     run.kills++;
     kills++;
     defis.onKillF(t, E.flags[i]); // § E4.A : par type, élite, boss (entiers)
+    ascension.onKillF(i, t); // § E6.C10 (entiers)
   }
   // 3. boss
   if (t === ENEMY.BOSS) {
@@ -521,7 +527,10 @@ export function killEnemyF(i, flags) {
   // 4. éclats
   if (!silent) fx.spawnDebris(x, z, t, dirX, dirZ);
   // 5. butin (EFLAG.NO_LOOT : robot de complément d'une prolongation, § E1.A règle 8)
-  if ((flags & DMG.NO_LOOT) === 0 && (E.flags[i] & EFLAG.NO_LOOT) === 0) pickups.dropLoot(x, z, t);
+  if ((flags & DMG.NO_LOOT) === 0) {
+    if ((E.flags[i] & EFLAG.NO_LOOT) === 0) pickups.dropLoot(x, z, t);
+    else if (E.gemme[i] === 1 && BUTIN_B3011.actif) pickups.dropGem(x, z, t); // § E6.B3011 : complément sans butin — sa gemme
+  }
   // 5 bis. élite porteuse (§ E2.C règle 4) : son coffre, et ses gemmes × xpMul (une grosse gemme de plus). Pas de
   // coffre pour une mort sans butin (DMG.NO_LOOT : nettoyage du debug, F1, sbires à la mort du boss).
   if ((E.flags[i] & EFLAG.ELITE) !== 0 && chests !== null && (flags & DMG.NO_LOOT) === 0) {
@@ -544,7 +553,7 @@ export function killEnemyF(i, flags) {
     if (elites !== null && E.mod[i] !== 0) elites.onKillF(i);
     // 9. § E3.D : le diviseur (et ses mini-rôdeurs de génération 1) se scinde — jamais pour une mort sans butin
     // (nettoyage, sbires à la mort du boss) ; en dernier : l'appel réécrit ARGF
-    if ((flags & DMG.NO_LOOT) === 0 && (t === ENEMY.DIVISEUR || E.gen[i] === 1)) e3.onDeathF(i);
+    if ((flags & DMG.NO_LOOT) === 0) e3.onDeathF(i); // § E6.C8 (ligne isolée) : onDeathF trie elle-même — diviseur et mini-rôdeur de génération 1 (avant : seuls appelés), kamikaze v3, relance du réparateur v3
   }
 }
 
@@ -572,6 +581,7 @@ export function hitPlayer(amount, kind, srcX, srcZ, cause = 0) {
   // 1. gardes
   const s = game.state;
   if (s !== STATE.PLAYING && s !== STATE.WAVE_CLEAR && s !== STATE.COUNTDOWN) return 0;
+  if (PROTECTION_COFFRE[0] === 1) return 0; // § E6.COFFRE2 : ouverture d'un coffre en cours (multi : la partie continue)
   if (!P.alive || P.dashT > 0 || P.invulnT > 0) return 0;
   // 2. armure
   amount *= mods.damageTakenMul;
@@ -728,10 +738,14 @@ export function killBatchF(list, n, lootMax) {
     kills++;
     batchKills++;
     defis.onKillF(t, 0); // § E4.A (jamais une élite ni le boss ici)
+    ascension.onKillF(i, t); // § E6.C10 (entiers)
     ARGF[F_X] = x;
     ARGF[F_Z] = z;
     fx.spawnPurgeF(t);
-    if (dead < lootMax && (E.flags[i] & EFLAG.NO_LOOT) === 0) pickups.dropLoot(x, z, t);
+    if (dead < lootMax) {
+      if ((E.flags[i] & EFLAG.NO_LOOT) === 0) pickups.dropLoot(x, z, t);
+      else if (E.gemme[i] === 1 && BUTIN_B3011.actif) pickups.dropGem(x, z, t); // § E6.B3011
+    }
     dead++;
   }
   return dead;

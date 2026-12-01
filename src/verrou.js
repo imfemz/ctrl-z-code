@@ -141,7 +141,8 @@ export function update() {
     return;
   }
   if (ST[EN_VOL] === 1 && ++N[5] > IMAGES_MAX_VOL) refuse();
-  if (ST[ACTIF] === 0 && ST[EN_VOL] === 0 && ST[REFUS] === 0) demander();
+  // Échap encore enfoncé (il vient de fermer la pause) : demander le verrou maintenant le ferait rendre aussitôt
+  if (ST[ACTIF] === 0 && ST[EN_VOL] === 0 && ST[REFUS] === 0 && !input.echapTenu()) demander();
 }
 
 /** Curseur du jeu dessiné (ui.js) : en partie, sous verrou, mode « Vue fixe » (clavier + clic droit, § E5.AB.14). */
@@ -154,6 +155,13 @@ export function plaque() {
   return ctx !== null && ST[REFUS] === 1 && ST[ACTIF] === 0 && enPartie();
 }
 
+
+//#region e6:CAM3P
+/** § E6.CAM3P : réticule discret au centre de l'écran — en partie, réglage « 3e personne ». */
+export function reticuleVisible() {
+  return ctx !== null && enPartie() && input.getMode3P();
+}
+//#endregion e6:CAM3P
 
 export function actif() {
   return ST[ACTIF] === 1;

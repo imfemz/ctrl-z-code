@@ -10,13 +10,18 @@
 // Hasard : randWave() pour la composition, la vague spéciale et le mélange du sac, en nombre FIXE de tirages
 // par vague (2 + total − 1) ; rand() pour les positions d'apparition et la taille des grappes.
 import { CAPS, DMG, EFLAG, ENEMIES, ENEMY, ENEMY_COUNT, ENEMY_KEYS, SFX, WAVES,
-  isBossWave, revisionAtWave, waveClockSeconds, waveComplementLoot, waveDmgMul, waveHpMul, waveMinAlive, waveRobotCount, waveSpawnInterval, threatMul } from './config.js';
+  isBossWave, revisionAtWave, waveClockSeconds, waveComplementLoot, waveMinAlive, waveRobotCount, waveSpawnInterval, threatMul } from './config.js';
 import { ARGF, E, F_DX, F_X, F_Z, P, rand, randWave, run } from './state.js';
 import { CHESTS, carriersForWave } from './config.js'; // § E2.C : élites porteuses
 import { CARRIER_RARITY, END_LOOT, carrierRarity } from './config.js'; // § E2.G bis : rareté des porteuses, clignotement du butin
 import { CARRY } from './config.js'; // § E3.K : survivants reportés
 import { BOSS_IDENTITE, bossNomRang, bossRank } from './config.js'; // 20/11 : bannière « BOSS : OVERCLOCK »
+import { BOSS_MARIO, marioBoss } from './config.js'; // § E6.BOSS : bannière d'entrée du Marionnettiste
 import { REPLI } from './config.js'; // § E4.F : retour des garés
+import { RESPIRATION_C2, bossAttendChronoC2, deferlanteC2, respirationC2 } from './config.js'; // § E6.C2 (G8) : respiration, déferlante
+import { minParTypeC8, minTypeC8, specialeRevisionC8 } from './config.js'; // § E6.C8 (G7) : vague « tout le monde », vagues spéciales de révision ; calendrier = accesseurs de config (unlockWave, revisions[].wave)
+// § E6.C2 : DEFER[0] = s de déferlante restantes (0 = aucune), [1] = minimum en vie sans elle, [2] = avec elle, [3] = déferlantes posées
+const DEFER = new Float64Array(4);
 //#region e5:N-combat-guide
 import { COMBAT_GUIDE } from './config.js'; // § E5.N (C10) : petit répit à la bascule
 // REPIT[0] : s de répit restantes (aucune nouvelle apparition par la vague) ; REPIT[1] : répits posés depuis l'init (tests)
@@ -38,6 +43,12 @@ const CARRIER = CHESTS.carrier;
 // § E2.G bis G2 : une bannière par rareté (« ÉLITE DÉTECTÉE : CACHE CHIFFRÉE »…), chaînes construites à l'import
 // § E5.X7 (H9) : + le nombre de lots du coffre (« CACHE DORÉE · 3 LOTS » ; CARRIER_RARITY.lots, config.js)
 const CARRIER_TEXT = CARRIER_RARITY.labels.map((l, r) => CARRIER.kicker + ' : ' + l + (CARRIER_RARITY.lots ? CARRIER_RARITY.lots[r] : ''));
+//#region e6:C6
+// § E6.C6 : la bannière dit les niveaux de chaque lot (la taille du coffre ne dépend plus de la rareté) ; choisie au tirage
+import { COFFRES_C6 } from './config.js';
+import { hordeDegatsMul, hordePvMul } from './config.js'; // § E6.C7 : courbe de PV et de dégâts de la horde (G7)
+const CARRIER_TEXT_C6 = CARRIER_RARITY.labels.map((l, r) => CARRIER.kicker + ' : ' + l + (CARRIER_RARITY.lotsC6 ? CARRIER_RARITY.lotsC6[r] : ''));
+//#endregion e6:C6
 let carriersPlanned = 0;
 let carriersOut = 0;
 
@@ -141,6 +152,9 @@ export function reset() {
   spawned = 0;
   acc.fill(0);
   minAlive = 0;
+  DEFER[0] = 0; // § E6.C2
+  DEFER[1] = 0;
+  DEFER[2] = 0;
   opened = false;
   nextCluster = 1;
   frameSpawns = 0;
@@ -227,11 +241,12 @@ export function compose(n, out) {
     cFrac[best] = -1; // un seul robot de plus par type
   }
   // 4. minimum garanti pour tout type débloqué autre que le rôdeur, prélevé sur les rôdeurs
-  const min = WAVES.minAtUnlock;
+  const min = minParTypeC8(n); // § E6.C8 : WAVES.minAtUnlock, plus à la vague « tout le monde » (29)
   for (let i = 1; i < m; i++) {
-    if (cCount[i] < min) {
-      cCount[0] -= min - cCount[i];
-      cCount[i] = min;
+    const mi = minTypeC8(n, cId[i], min); // § E6.C8 : levier « débutant » (foreuse, C8.debutForeuse)
+    if (cCount[i] < mi) {
+      cCount[0] -= mi - cCount[i];
+      cCount[i] = mi;
     }
   }
   for (let i = 0; i < m; i++) out[cId[i]] = cCount[i] > 0 ? cCount[i] : 0;
@@ -261,8 +276,12 @@ function drawSpecial(n, rSpecial, rType) {
   const S = WAVES.special;
   let type = -1;
   // Une vague de révision (§ E1.B) n'est jamais spéciale, comme une vague de déblocage : sa nouveauté, c'est la mise à jour.
-  if (n >= S.firstWave && !isBossWave(n) && !isUnlockWave(n) && revisionAtWave(n) === null && !prevSpecial) {
-    if (rSpecial < S.chance || eligibleStreak >= S.forceAfter) {
+  // § E6.C8 (C8.speciales) : sauf une vague de révision dont la mise à jour est la seule nouveauté, sur un type éligible —
+  // elle peut l'être (mêmes tirages), et son type unique est alors le robot révisé (specialeRevisionC8 ; −1 sinon).
+  const impose = specialeRevisionC8(n);
+  if (n >= S.firstWave && !isBossWave(n) && ((!isUnlockWave(n) && revisionAtWave(n) === null) || impose >= 0) && !prevSpecial) {
+    if (impose >= 0 && (rSpecial < S.chance || eligibleStreak >= S.forceAfter)) type = impose;
+    else if (rSpecial < S.chance || eligibleStreak >= S.forceAfter) {
       // Un seul type, tiré parmi les types débloqués marqués specialWaveEligible. Le rôdeur est de toutes les
       // vagues : seul, il ne fait qu'une vague ordinaire privée de ses autres robots. Il n'est donc tiré que s'il
       // est le seul type éligible débloqué (WAVES.special.skipBaseType).
@@ -336,9 +355,10 @@ export function startWave(n, record = false, volee = false) {
   hasBoss = isBossWave(n);
   bossSpawned = false;
   bossCancelled = false;
-  // § E2.S S5 : facteurs de difficulté (prise en main des premières vagues, croissance) par-dessus la formule du cahier
-  hpMul = waveHpMul(n) * threatMul(n, 'hp');
-  dmgMul = waveDmgMul(n) * threatMul(n, 'dmg');
+  // § E2.S S5 : facteurs de difficulté (prise en main des premières vagues, croissance) par-dessus la formule du cahier ;
+  // § E6.C7 : courbe par points de G7 (HORDE_C7) — hordePvMul / hordeDegatsMul rendent l'ancienne formule si actif = false
+  hpMul = hordePvMul(n);
+  dmgMul = hordeDegatsMul(n);
 
   // Tirages de randWave() en nombre fixe par vague (§ K) : « spéciale ou non », son type (tirés même si la vague
   // n'est pas éligible), puis total − 1 pour le mélange. À graine égale, la suite des vagues est donc la même.
@@ -381,9 +401,18 @@ export function startWave(n, record = false, volee = false) {
   acc[CLOCK] = acc[CLOCK_TOTAL];
   acc[INTERVAL] = waveSpawnInterval(n);
   acc[NEXT] = acc[INTERVAL];
-  minAlive = Math.round(waveMinAlive(n) * threatMul(n, 'alive'));
+  // § E6.C2 (G8) : × respiration du palier (1 / 1,2 / 1,4 / 1 / 1 ; le × 0,3 du boss passe par l'escorte de C1)
+  minAlive = Math.round(waveMinAlive(n) * threatMul(n, 'alive') * respirationC2(n));
   if (minAlive < 1) minAlive = 1;
   if (minAlive > WAVES.maxAlive) minAlive = WAVES.maxAlive;
+  // § E6.C2 (G8) : déferlante — 1re vague après un boss, minimum × 1,6 pendant ses premières secondes (update le rend)
+  DEFER[1] = minAlive;
+  DEFER[0] = deferlanteC2(n) ? RESPIRATION_C2.deferlante.secondes : 0;
+  if (DEFER[0] > 0) {
+    DEFER[2] = Math.min(WAVES.maxAlive, Math.round(minAlive * RESPIRATION_C2.deferlante.mul));
+    minAlive = DEFER[2];
+    DEFER[3] += 1;
+  } else DEFER[2] = minAlive;
   opened = false;
   intervalClusters = 0;
   complement = 0;
@@ -625,7 +654,10 @@ function emitCluster(flags) {
     }
     const i = enemies.spawn(t, x, z, hpMul, dmgMul);
     if (i < 0) break; // E plein : le robot reste dans le sac
-    if (flags !== 0) E.flags[i] = flags;
+    if (flags !== 0) {
+      E.flags[i] = flags;
+      if ((flags & EFLAG.NO_LOOT) !== 0) E.gemme[i] = 1; // § E6.B3011 : complément sans butin — sa gemme reste (BUTIN_B3011)
+    }
     if (++queueHead >= queueLen) queueHead = 0; // le sac est relu en boucle : les proportions de la vague tiennent
     spawned++;
     spawnedByType[t]++;
@@ -730,7 +762,7 @@ function relocateStragglers(dt) {
   const rZ = view.rightZ;
   const uX = view.upX;
   const uZ = view.upZ;
-  const SKIP = EFLAG.TRANSIT | EFLAG.WALL | EFLAG.SHIELD_DRONE | EFLAG.GUARD; // robots d'événement : jamais replacés (§ E1.C)
+  const SKIP = EFLAG.TRANSIT | EFLAG.WALL | EFLAG.SHIELD_DRONE | EFLAG.GUARD | EFLAG.PANTIN; // robots d'événement : jamais replacés (§ E1.C) ; § E6.BOSS : pantins
   const walking = P.vx * P.vx + P.vz * P.vz >= R.minSpeed * R.minSpeed;
   const FAR = E.far;
   let i = relocCursor;
@@ -808,7 +840,7 @@ function spawnCarrier() {
   frameSpawns++;
   carriersOut++;
   if (mod > 0) ui.queueBanner(elites.bannerText(mod), CARRIER.bannerSeconds, SFX.ELITE_MOD); // § E3.A règle 2
-  else ui.queueBanner(CARRIER_TEXT[rarity], CARRIER.bannerSeconds, SFX.ALERT);
+  else ui.queueBanner((COFFRES_C6.actif ? CARRIER_TEXT_C6 : CARRIER_TEXT)[rarity], CARRIER.bannerSeconds, SFX.ALERT);
   return i;
 }
 
@@ -826,11 +858,17 @@ export function update(dt) {
   if (active && returning > 0) processReturns(dt); // § E4.F.4 : retour des garés (même en bac à sable)
   if (!active || hold) return;
   acc[WAVE_TIME] += dt;
+  if (DEFER[0] > 0 && acc[WAVE_TIME] >= DEFER[0]) {
+    DEFER[0] = 0; // § E6.C2 : fin de la déferlante, le minimum de la vague revient
+    minAlive = DEFER[1];
+  }
 
   // Boss de la vague : bannière puis arrivée
   if (hasBoss && !bossSpawned && !bossCancelled && acc[WAVE_TIME] >= WAVES.boss.arrivalDelay) {
     bossSpawned = true;
-    ui.queueBanner(BOSS_IDENTITE.categorie + ' : ' + bossNomRang(bossRank(index))); // surtitre « BOSS », titre le nom (versionné) ; à la suite (§ E1.S) : n'écrase pas « NOUVEAU RECORD » ; sans record, « Vague n » est déjà effacée
+    // § E6.BOSS : le Marionnettiste a sa bannière d'entrée (surtitre « BOSS FINAL », nom, une ligne d'explication), le temps de sa descente
+    if (marioBoss(index)) ui.queueBanner(BOSS_MARIO.surtitre + ' : ' + BOSS_MARIO.nom + '\n' + BOSS_MARIO.accroche, BOSS_MARIO.entree.banniere);
+    else ui.queueBanner(BOSS_IDENTITE.categorie + ' : ' + bossNomRang(bossRank(index))); // surtitre « BOSS », titre le nom (versionné) ; à la suite (§ E1.S) : n'écrase pas « NOUVEAU RECORD » ; sans record, « Vague n » est déjà effacée
     boss.spawn(index);
   }
   // Vague spéciale : annoncée par une seconde bannière, après « Vague n »
@@ -917,12 +955,24 @@ export function isCleared() {
     // § E1.A règles 7 et 8. Vague de boss : elle finit à la mort du boss, chrono à 0 ou non (boss lancé et plus
     // actif). Sinon — vague sans boss, ou boss annulé par F1 — : chrono à 0. Un boss de debug retient toujours la vague.
     // Elle ne dépend plus du nombre de vivants : les restants sont reportés à la vague suivante (§ E3.K, T5).
-    if (hasBoss && !bossCancelled ? bossSpawned : acc[CLOCK] <= 0) {
+    // § E6.C2 (G1) : PARTIE_C2.bossAttendChrono — la vague de boss attend aussi la fin de son chrono (main finit la
+    // dernière vague de la partie dès la mort de son boss : bossVaincu)
+    if (hasBoss && !bossCancelled ? bossSpawned && (acc[CLOCK] <= 0 || !bossAttendChronoC2()) : acc[CLOCK] <= 0) {
       active = false;
       cleared = true;
     }
   }
   return cleared;
+}
+
+/** § E6.C2 : une vague tourne (ni bac à sable, ni entre deux vagues) — le temps total du HUD n'avance que là. */
+export function enCours() {
+  return active && !hold;
+}
+
+/** § E6.C2 : la vague a un boss, il est arrivé et il est détruit (la vague peut encore attendre son chrono). */
+export function bossVaincu() {
+  return active && !hold && hasBoss && !bossCancelled && bossSpawned && !boss.isActive();
 }
 
 /** Le boss de la vague est attendu ou vivant : à 0 le chrono reste figé et la vague continue (prolongation). */
@@ -1019,6 +1069,10 @@ export function inspect(out) {
   out.clockTotal = acc[CLOCK_TOTAL];
   out.overtime = isOvertime();
   out.minAlive = minAlive;
+  out.deferlante = DEFER[0] > 0 ? DEFER[0] - acc[WAVE_TIME] : 0; // § E6.C2 : s de déferlante restantes
+  out.minAliveBase = DEFER[1]; // § E6.C2 : minimum sans déferlante (respiration comprise)
+  out.minAliveDeferlante = DEFER[2];
+  out.deferlantes = DEFER[3];
   out.repit = REPIT[0]; // § E5.N (C10) : s de répit restantes
   out.repits = REPIT[1];
   out.interval = acc[INTERVAL];

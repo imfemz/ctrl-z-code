@@ -13,6 +13,12 @@ function hash(n) {
   x = (x ^ (x >>> 16)) >>> 0;
   return x / 4294967296;
 }
+// § E6.U1 : tirages des braises qui renaissent (à chaque image) lus dans une table précalculée — hash() rend un flottant,
+// emballé par V8 à chaque appel non mis en ligne (≈ 47 o/image mesurés, tests/ecran-titre.test.mjs) ; même suite de
+// valeurs que hash(n) pour n < ALEA_N, puis elle boucle (une braise renaît ≈ 70 fois par seconde : une minute avant)
+const ALEA_N = 8192;
+const ALEA = new Float64Array(ALEA_N);
+for (let n = 0; n < ALEA_N; n++) ALEA[n] = hash(n);
 
 const POINTS_VERT = `attribute float aTaille; attribute float aLum; uniform float uEchelle; varying float vLum; varying float vFace;
 uniform vec3 uSun;
@@ -32,7 +38,7 @@ void main() {
   gl_FragColor = vec4( uCouleur * a * vLum * uGain * ( 0.35 + uContre * vFace ), 1.0 );
 }`;
 
-export function creerEffets({ scene, dirSoleil, solY }) {
+export function creerEffets({ scene, dirSoleil, solY, horloge = null }) {
   const P = MENU.poussiere;
   const Bz = MENU.braises;
   const objets = [];
@@ -83,21 +89,20 @@ export function creerEffets({ scene, dirSoleil, solY }) {
   const btaille = new Float32Array(NB);
   const blum = new Float32Array(NB);
   let bn = 0;
-  const naitre = (i, t) => {
+  const naitre = (i) => {
     const k = bn++;
-    bpos[i * 3] = 6 + (hash(k * 5 + 1) - 0.3) * 26;
-    bpos[i * 3 + 1] = 0.2 + hash(k * 5 + 2) * 6;
-    bpos[i * 3 + 2] = -hash(k * 5 + 3) * 34 + 6;
-    bvel[i * 3] = -1.5 - hash(k * 5 + 4) * 2.5;
-    bvel[i * 3 + 1] = 0.4 + hash(k * 7 + 1) * 0.9;
-    bvel[i * 3 + 2] = (hash(k * 7 + 2) - 0.5) * 0.8;
+    bpos[i * 3] = 6 + (ALEA[(k * 5 + 1) & (ALEA_N - 1)] - 0.3) * 26;
+    bpos[i * 3 + 1] = 0.2 + ALEA[(k * 5 + 2) & (ALEA_N - 1)] * 6;
+    bpos[i * 3 + 2] = -ALEA[(k * 5 + 3) & (ALEA_N - 1)] * 34 + 6;
+    bvel[i * 3] = -1.5 - ALEA[(k * 5 + 4) & (ALEA_N - 1)] * 2.5;
+    bvel[i * 3 + 1] = 0.4 + ALEA[(k * 7 + 1) & (ALEA_N - 1)] * 0.9;
+    bvel[i * 3 + 2] = (ALEA[(k * 7 + 2) & (ALEA_N - 1)] - 0.5) * 0.8;
     bage[i] = 0;
-    bvie[i] = Bz.vie[0] + hash(k * 7 + 3) * (Bz.vie[1] - Bz.vie[0]);
-    btaille[i] = Bz.taille * (0.6 + hash(k * 7 + 4));
-    void t;
+    bvie[i] = Bz.vie[0] + ALEA[(k * 7 + 3) & (ALEA_N - 1)] * (Bz.vie[1] - Bz.vie[0]);
+    btaille[i] = Bz.taille * (0.6 + ALEA[(k * 7 + 4) & (ALEA_N - 1)]);
   };
   for (let i = 0; i < NB; i++) {
-    naitre(i, 0);
+    naitre(i);
     bage[i] = hash(i * 13) * bvie[i];
   }
   const gb = new THREE.BufferGeometry();
@@ -176,8 +181,49 @@ export function creerEffets({ scene, dirSoleil, solY }) {
     }
   }
 
+  /** Même bouffée, position et échelle lues dans T = [x, y, z, k] (§ E6.U5 : pas des boss du titre, aucun flottant passé). */
+  function bouffeeT(T, n) {
+    const x = T[0];
+    const y = T[1];
+    const z = T[2];
+    const k = T[3];
+    for (let j = 0; j < n; j++) {
+      const i = fn % NPF;
+      const id = fn++;
+      const a = hash(id * 3 + 1) * 6.283;
+      const v = (1.2 + hash(id * 3 + 2) * 2.2) * k;
+      fpos[i * 3] = x + Math.cos(a) * 0.3 * k;
+      fpos[i * 3 + 1] = y + 0.1 * k;
+      fpos[i * 3 + 2] = z + Math.sin(a) * 0.3 * k;
+      fvel[i * 3] = Math.cos(a) * v;
+      fvel[i * 3 + 1] = (0.3 + hash(id * 3 + 3) * 0.9) * k;
+      fvel[i * 3 + 2] = Math.sin(a) * v;
+      fage[i] = 0;
+      fvie[i] = 1.2 + hash(id * 5) * 1.3;
+      ftaille[i] = (0.6 + hash(id * 7) * 0.7) * k;
+    }
+  }
+
   const VX = MENU.vent.base * 0.35;
+  /**
+   * Une image : dt, t, vent en arguments (menu.js) ou, sans argument (§ E6.U1, decor-titre.js), lus dans horloge
+   * ([0] t, [1] dt, [2] vent) — aucun flottant passé en argument (§ V).
+   */
   function update(dt, t, vent) {
+    if (dt !== undefined) {
+      HE[0] = t;
+      HE[1] = dt;
+      HE[2] = vent;
+    }
+    corps();
+  }
+  // le corps lit l'horloge (constantes flottantes non emballées, § V) : la même variable recevant undefined OU un flottant
+  // était étiquetée par V8, d'où une boîte par image (≈ 32 o mesurés)
+  const HE = horloge || new Float64Array(3);
+  function corps() {
+    const t = HE[0];
+    const dt = HE[1];
+    const vent = HE[2];
     // poussière : dérive au vent (−X), lente oscillation verticale, enroulée sur la boîte
     const bx = P.boite[0] / 2;
     const vx = vent * 0.12;
@@ -192,7 +238,7 @@ export function creerEffets({ scene, dirSoleil, solY }) {
     // braises
     for (let i = 0; i < NB; i++) {
       bage[i] += dt;
-      if (bage[i] >= bvie[i]) naitre(i, t);
+      if (bage[i] >= bvie[i]) naitre(i);
       const u = bage[i] / bvie[i];
       bvel[i * 3] += (vent * 0.55 - bvel[i * 3]) * dt * 0.6;
       bvel[i * 3 + 1] += (0.25 * Math.sin(t * 2.1 + i) - 0.1) * dt;
@@ -255,5 +301,5 @@ export function creerEffets({ scene, dirSoleil, solY }) {
     }
   }
   void solY;
-  return { update, bouffee, echelle, liberer };
+  return { update, bouffee, bouffeeT, echelle, liberer };
 }

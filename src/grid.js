@@ -2,6 +2,8 @@
 // (contrat : ARCHITECTURE.md § F). Le boss n'est dans aucune cellule : chaque requête le teste à part.
 import { CAPS, ENEMY, GRID } from './config.js';
 import { E } from './state.js';
+import { horsCibleF } from './enemies-e3.js'; // § E6.C8 : foreuse sous terre hors de la grille (C8.enfouieHorsCible)
+import { CT as CONE_CT, dans as dansCone } from './cone-tir.js'; // § E6.R1 : cône de tir (recherches de cible du héros)
 
 const DIM = GRID.dim;
 const CELLS = DIM * DIM;
@@ -77,6 +79,11 @@ export function rebuild() {
   let total = 0;
   for (let i = 0; i < n; i++) {
     if (alive[i] === 0 || type[i] === BOSS || E.sus[i] !== 0) { // § E3.K : un robot en veille n'est pas une cible
+      itemCell[i] = 0xffff;
+      continue;
+    }
+    // § E6.C8 : une foreuse sous terre (s'enfonce, file sous terre, attend sous son cercle) n'est pas une cible non plus
+    if (horsCibleF(i) === 1) {
       itemCell[i] = 0xffff;
       continue;
     }
@@ -245,6 +252,7 @@ function nearestInto(x, z, maxDist, n) {
         for (let q = s; q < s + k; q++) {
           const i = items[q];
           if (alive[i] === 0) continue;
+          if (CONE_CT[7] === 1 && dansCone(i) === 0) continue; // § E6.R1 : hors du cône de tir
           const dx = X[i] - x;
           const dz = Z[i] - z;
           const d = Math.sqrt(dx * dx + dz * dz) - R[i];
@@ -265,7 +273,7 @@ function nearestInto(x, z, maxDist, n) {
     }
   }
   const b = E.bossIndex;
-  if (b >= 0 && alive[b] === 1) {
+  if (b >= 0 && alive[b] === 1 && (CONE_CT[7] !== 1 || dansCone(b) === 1)) {
     const dx = X[b] - x;
     const dz = Z[b] - z;
     const d = Math.sqrt(dx * dx + dz * dz) - R[b];
@@ -406,6 +414,7 @@ export function findDensest(x, z, range, outXZ, k) {
       for (let q = s; q < s + kk; q++) {
         const i = items[q];
         if (alive[i] === 0) continue;
+        if (CONE_CT[7] === 1 && dansCone(i) === 0) continue; // § E6.R1 : hors du cône de tir
         cnt++;
         sxs += X[i];
         szs += Z[i];
@@ -416,7 +425,7 @@ export function findDensest(x, z, range, outXZ, k) {
     }
   }
   const b = E.bossIndex;
-  if (b >= 0 && alive[b] === 1) {
+  if (b >= 0 && alive[b] === 1 && (CONE_CT[7] !== 1 || dansCone(b) === 1)) {
     const bcx = clampCell(X[b]);
     const bcz = clampCell(Z[b]);
     if (bcx >= cx0 && bcx <= cx1 && bcz >= cz0 && bcz <= cz1) {

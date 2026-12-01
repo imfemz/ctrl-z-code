@@ -13,6 +13,7 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 import { WORLD } from '../config.js';
 import { PEINT } from './reglages.js';
 import { createPaintedMaterial } from './materiaux.js';
+import { ajouterFonduCamera } from './materiaux.js'; // § E6.CAM3P : décor transparent entre la caméra 3P et l'agent
 
 const S = PEINT.sol;
 
@@ -508,7 +509,7 @@ export function fusionnerParties(parts, nom = 'decor-peint') {
   for (const { textures, geos } of groupes.values()) {
     const communs = Object.keys(geos[0].attributes).filter((a) => geos.every((g) => g.attributes[a]));
     for (const g of geos) for (const a of Object.keys(g.attributes)) if (!communs.includes(a)) g.deleteAttribute(a);
-    const mesh = new THREE.Mesh(mergeGeometries(geos, false), createPaintedMaterial({ profil: 'decor', textures }));
+    const mesh = new THREE.Mesh(mergeGeometries(geos, false), ajouterFonduCamera(createPaintedMaterial({ profil: 'decor', textures }))); // § E6.CAM3P
     mesh.name = groupes.size > 1 ? `${nom}-${i++}` : nom;
     decorOmbre(mesh);
     mesh.matrixAutoUpdate = false;
@@ -561,7 +562,7 @@ const ecranHel = { x: 0, y: 0, inside: false };
 /** Maillage instancié des pales aux centres `helices` (partiesFalaises). Renvoie { mesh, centres, angles, rayon }. */
 export function creerHelices(modele, centres) {
   const n = centres.length;
-  const mesh = new THREE.InstancedMesh(modele.geometry, createPaintedMaterial({ profil: 'decor', textures: modele.textures }), n);
+  const mesh = new THREE.InstancedMesh(modele.geometry, ajouterFonduCamera(createPaintedMaterial({ profil: 'decor', textures: modele.textures })), n); // § E6.CAM3P
   mesh.name = 'helices';
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false; // la visibilité est testée par hélice (tournerHelices)

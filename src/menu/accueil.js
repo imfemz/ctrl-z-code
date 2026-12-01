@@ -24,6 +24,11 @@
 //   a.liberer()  — calque retiré ;
 //   a.etat()     — { agent, skin, particules, visible } (tests, debug.snapshot().menu.scene).
 // L'ambiance sonore reste la nappe d'audio.js (main.js, enterTitle) : le son des boss a disparu avec eux.
+//
+// § E6.U1 (refonte) : VITRINE.decor3d.actif — le fond peint, le cône et la flaque CSS sont remplacés par le décor 3D de
+// l'ancien titre (src/menu/decor-titre.js), rendu dans le canvas du jeu SOUS ce calque (devenu transparent ; le voile
+// gauche reste). image(dt) le rend aussi ; la fiche de l'écran Agents (accueil caché) le rend par decorImage(dt) ; le
+// lancement d'une partie libère ses cibles (decorCacher). Décor illisible : repli sur le fond peint (erreur écrite).
 import { AGENTS, VITRINE } from '../config.js';
 import * as pauseAgent from '../pause-agent.js';
 import * as agents from '../agents.js';
@@ -33,7 +38,16 @@ import * as meta from '../meta.js';
 // [4] durée de vie (s), [5] phase de l'errance, [6] vitesse x, [7] vitesse y (part de la hauteur par seconde)
 const CH = 8;
 
-export async function creerAccueil({ base = '/' } = {}) {
+export async function creerAccueil({ renderer = null, base = '/' } = {}) {
+  // § E6.U1 : décor 3D chargé en même temps que le calque (import à la demande : rien de chargé s'il est coupé)
+  const D3 = VITRINE.decor3d;
+  const decorPromesse =
+    D3 && D3.actif && renderer
+      ? import('./decor-titre.js').then((m) => m.creerDecorTitre({ renderer, base })).catch((e) => {
+          console.error('Décor 3D des menus illisible, repli sur le fond peint :', e);
+          return null;
+        })
+      : Promise.resolve(null);
   const P = VITRINE.poussiere;
   const T = VITRINE.titre;
   const NB = Math.max(0, Math.min(200, P.nombre | 0));
@@ -52,6 +66,7 @@ export async function creerAccueil({ base = '/' } = {}) {
   const NIV = 48; // niveaux d'opacité de l'atlas (0 … P.opacite)
   const SP = 32; // côté d'un sprite (px)
   const E = { agent: -1, skin: 'base' };
+  const SAUTE = new Int32Array(1); // § E6.U1 : décor 3D sauté par image() (Noyau opaque)
 
   const el = (cls, tag = 'div') => {
     const n = document.createElement(tag);
@@ -60,9 +75,10 @@ export async function creerAccueil({ base = '/' } = {}) {
   };
   const racine = el('sr-accueil');
   racine.setAttribute('aria-hidden', 'true');
+  const decor = await decorPromesse;
   const fond = el('sr-accueil-fond');
   const url = base + VITRINE.fonds.titre;
-  fond.style.backgroundImage = `url("${url}")`;
+  if (decor === null) fond.style.backgroundImage = `url("${url}")`;
   const voile = el('sr-accueil-voile');
   voile.style.background = `linear-gradient(90deg, ${T.voile.map(([x, a]) => `rgba(3, 7, 6, ${a}) ${(x * 100).toFixed(2)}%`).join(', ')})`;
   const F = T.faisceau;
@@ -88,7 +104,13 @@ export async function creerAccueil({ base = '/' } = {}) {
   poussiere.width = 8;
   poussiere.height = 8;
   const g = poussiere.getContext('2d', { alpha: true });
-  racine.append(fond, voile, cone, flaque, toile, poussiere);
+  // § E6.U1 : décor 3D → ni fond peint, ni cône, ni flaque ; calque transparent (le canvas du jeu montre le décor)
+  if (decor === null) racine.append(fond, voile, cone, flaque, toile, poussiere);
+  else {
+    racine.append(voile, toile, poussiere);
+    racine.classList.add('sr-decor3d');
+    document.documentElement.dataset.srDecor3d = '1'; // ui-pile.css : fiche transparente, lignes CSS du décor peint retirées
+  }
   racine.style.display = 'none';
   const uiRoot = document.getElementById('ui-root');
   if (uiRoot && uiRoot.parentNode) uiRoot.parentNode.insertBefore(racine, uiRoot);
@@ -112,13 +134,15 @@ export async function creerAccueil({ base = '/' } = {}) {
     }
   }
 
-  // fond décodé avant de dire « prêt » : l'écran titre n'apparaît jamais sans son décor
-  try {
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-  } catch {
-    // fond illisible : le calque garde sa couleur de repli (#060c09), le jeu reste jouable
+  // fond décodé avant de dire « prêt » : l'écran titre n'apparaît jamais sans son décor (décor 3D : déjà chargé)
+  if (decor === null) {
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+    } catch {
+      // fond illisible : le calque garde sa couleur de repli (#060c09), le jeu reste jouable
+    }
   }
 
   // réglages relus une fois (§ V : rien n'est lu dans la config sur le chemin chaud)
@@ -276,10 +300,27 @@ export async function creerAccueil({ base = '/' } = {}) {
     }
     X[0] = Math.min(0.1, Math.max(0, dt));
     poussiereImage();
+    if (decor !== null && SAUTE[0] === 0) {
+      decor.DT[0] = X[0];
+      decor.image(); // § E6.U1 : après la vitrine (main.js F14), le décor recouvre le canvas
+    }
+  }
+
+  /** § E6.U1 : une image du décor 3D sans le calque (fiche de l'écran Agents). Sans décor : rien. */
+  function decorImage(dt) {
+    if (decor === null) return;
+    decor.DT[0] = Math.min(0.1, Math.max(0, dt));
+    decor.image();
+  }
+
+  /** § E6.U1 : partie lancée — cibles de rendu du décor libérées (recréées au retour). */
+  function decorCacher() {
+    if (decor !== null) decor.cacher();
   }
 
   function liberer() {
     cacher();
+    if (decor !== null) decor.liberer();
     window.removeEventListener('resize', surRedim);
     racine.remove();
   }
@@ -289,7 +330,11 @@ export async function creerAccueil({ base = '/' } = {}) {
     cacher,
     image,
     liberer,
+    decorImage,
+    decorCacher,
+    decorSaute: SAUTE, // § E6.U1 : [0] = 1 → image() ne rend pas le décor (Noyau opaque ; posé par main.js)
     racine,
-    etat: () => ({ agent: E.agent, skin: E.skin, particules: NB, visible: N[3] === 1 }),
+    decor,
+    etat: () => ({ agent: E.agent, skin: E.skin, particules: NB, visible: N[3] === 1, decor3d: decor !== null ? decor.etat() : null }),
   };
 }

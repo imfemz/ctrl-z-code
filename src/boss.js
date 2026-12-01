@@ -37,13 +37,8 @@ import {
   WAVES,
   WORLD,
   bossFragments,
-  bossHpMul,
   bossMutations,
-  bossPriseEnMain,
-  bossPvMul,
   bossRank,
-  waveDmgMul,
-  waveHpMul,
 } from './config.js';
 import { E, P, PRIO, rand, run } from './state.js';
 import { ARGF, F_T, F_V, F_X, F_Z } from './state.js'; // § E5.X8
@@ -69,6 +64,16 @@ import { CONFORT_FLASHS as CF } from './config.js'; // § E5.X5 (audit C12) : r�
 import * as bossCorps from './anim/boss-corps.js';
 import { appliquerTexturesModele } from './rendu/materiaux.js'; // boss allégé à texture cuite (17/11)
 import * as bossAnim from './anim/boss-anim.js';
+//#region e6:C1
+import { BOSS_INTRO, bossIntro } from './config.js'; // § E6.C1 : boss d'introduction (rang 1 de la vague 5)
+import { bossPvC2, bossDegatsC2, invocPvC2, invocDegatsC2, droneBouclierPvC2, droneBouclierDegatsC2 } from './config.js'; // § E6.C2 (G9)
+//#endregion e6:C1
+import { BOSS_C2B, finalC2b, rang5C2b } from './config.js'; // § E6.C2b : boss de rang 5 (fissure), boss final à 3 phases
+//#region e6:BOSS
+import { ACTION, BOSS_MARIO, marioBoss } from './config.js'; // § E6.BOSS : boss final « le Marionnettiste »
+import * as mCorps from './anim/marionnettiste-corps.js';
+import { creerLot, envoyer, segmentF, SF } from './rendu/fils.js';
+//#endregion e6:BOSS
 
 const TWO_PI = Math.PI * 2;
 
@@ -120,7 +125,7 @@ const A_NONE = 0;
 const A_ALARM = 1; // alarme : marque au sol, rien dans le ciel
 const A_DROP = 2; // chute
 const A_LAND = 3; // au sol, en attente d'un emplacement libre dans E (nouvel essai à chaque image)
-const ARRIVAL_NAMES = ['none', 'alarm', 'drop', 'landing'];
+const ARRIVAL_NAMES = ['none', 'alarm', 'drop', 'landing', 'mario']; // § E6.BOSS : 4 = entrée du Marionnettiste
 let arrival = A_NONE;
 let arrWave = 1; // (le point de chute est dans T : T_AX, T_AZ)
 
@@ -134,7 +139,8 @@ const S_SUMMON = 5; // invocation : télégraphe, immobile
 const S_STUN = 6; // changement de phase : arrêt
 const S_RECOVER = 7; // récupération après un atterrissage ou une attaque
 const S_SWEEP = 8; // balayage laser (§ E1.D) : annonce puis rayon, immobile, il tourne avec le rayon
-const STATE_NAMES = ['chase', 'slam', 'aim', 'rush', 'cast', 'summon', 'stun', 'recover', 'sweep'];
+const S_LASER = 9; // § E6.C2b : laser qui suit (boss final) — annonce puis rayon, immobile, il tourne avec le rayon
+const STATE_NAMES = ['chase', 'slam', 'aim', 'rush', 'cast', 'summon', 'stun', 'recover', 'sweep', 'laser'];
 
 const ATK_NONE = 0;
 const ATK_SLAM = 1;
@@ -142,9 +148,16 @@ const ATK_CHARGE = 2;
 const ATK_MORTAR = 3;
 const ATK_SUMMON = 4;
 const ATK_SWEEP = 5; // § E1.D : rang 2 et suivants
-const NATK = 6;
-const ATTACK_NAMES = [null, 'slam', 'charge', 'mortar', 'summon', 'sweep'];
-const ATTACK_KEYS = ['', 'slam', 'charge', 'mortar', 'summon', 'sweep'];
+const NATK_BASE = 6; // attaques décrites dans BOSS.attacks
+// § E6.C2b : attaques neuves (réglages dans BOSS_C2B) — fissure (rang 5), piliers, laser qui suit, sol qui se dérobe (final)
+const ATK_FISSURE = 6;
+const ATK_PILIERS = 7;
+const ATK_LASER = 8;
+const ATK_SOL = 9;
+// § E6.BOSS : 10 à 15 = attaques du Marionnettiste (région e6:BOSS)
+const NATK = 16;
+const ATTACK_NAMES = [null, 'slam', 'charge', 'mortar', 'summon', 'sweep', 'fissure', 'piliers', 'laser', 'sol', 'attacher', 'eventail', 'balayage', 'lancer', 'attrape', 'rappel'];
+const ATTACK_KEYS = ['', 'slam', 'charge', 'mortar', 'summon', 'sweep', 'fissure', 'piliers', 'laser', 'sol', 'attacher', 'eventail', 'balayage', 'lancer', 'attrape', 'rappel'];
 
 let trackedUid = 0; // E.uid du boss pris en charge (0 = aucun)
 let phase = 1; // 1, 2, ou 3 (enragé, § E1.D)
@@ -167,6 +180,11 @@ let summonCount = BOSS.attacks.summon.count;
 let droneCount = 0; // drones-boucliers voulus
 let slamLeft = 0; // frappes encore à venir dans la série en cours (enragé : BOSS.enrage.slamRepeat)
 let sweepHit = 0; // masque : rayons du balayage en cours qui ont déjà touché le joueur
+//#region e6:C1
+let intro = false; // § E6.C1 : boss d'introduction (frappe et ruée seulement, annonces BOSS_INTRO.annonce)
+let teleSlam = BOSS.attacks.slam.telegraph; // s d'annonce de la frappe du boss suivi (applyRank)
+let teleCharge = BOSS.attacks.charge.telegraph; // s d'annonce de la ruée du boss suivi (applyRank)
+//#endregion e6:C1
 const F_SD = EFLAG.SHIELD_DRONE;
 const RAD = Math.PI / 180;
 
@@ -178,7 +196,14 @@ const Z_MORTAR = 4; // cercle d'un obus
 const Z_SUMMON = 5; // point d'invocation
 const Z_SWEEP = 6; // balayage laser pendant son annonce (centre = le boss, zRot = angle de départ, zLen = portée)
 const Z_BEAM = 7; // balayage laser pendant que le rayon tourne (zT = s restantes, zD = durée du balayage)
-const ZONE_NAMES = ['', 'slam', 'charge', 'lane', 'mortar', 'summon', 'sweep', 'beam'];
+// § E6.C2b
+const Z_FISSURE = 8; // cercle d'une fissure (rang 5)
+const Z_PILIER = 9; // cercle d'un pilier (boss final) : la colonne tombe pendant BOSS_C2B.final.piliers.chute
+const Z_LASER_A = 10; // laser qui suit pendant son annonce (centre = le boss, zRot = cap visé, zLen = portée)
+const Z_LASER = 11; // laser qui suit pendant le tir (zRot tourne vers le joueur ; zTic = s avant le prochain coup)
+const Z_SOL = 12; // sol qui se dérobe pendant son annonce
+const Z_TROU = 13; // sol ouvert (zT = s restantes ; zTic = s avant le prochain coup)
+const ZONE_NAMES = ['', 'slam', 'charge', 'lane', 'mortar', 'summon', 'sweep', 'beam', 'fissure', 'pilier', 'laserAnnonce', 'laser', 'sol', 'trou', 'accroche', 'bras', 'filAnnonce', 'fil', 'lancer', 'main', 'rappelAnnonce', 'rappel']; // § E6.BOSS : 14 à 21
 const ZCAP = CAPS.telegraphs;
 const zKind = new Uint8Array(ZCAP);
 const zX = new Float32Array(ZCAP);
@@ -189,6 +214,7 @@ const zD = new Float32Array(ZCAP); // durée totale du télégraphe
 const zV = new Float32Array(ZCAP); // dégâts au joueur, multiplicateur de vague compris
 const zRot = new Float32Array(ZCAP); // cap du couloir
 const zLen = new Float32Array(ZCAP); // longueur du couloir
+const zTic = new Float32Array(ZCAP); // § E6.C2b : s avant le prochain coup d'une zone qui blesse par tics (laser, trou)
 let zCount = 0;
 
 const DISC_PER_ZONE = 2; // fond + disque qui grandit (et, dans ringMesh, le trait de chacun)
@@ -365,6 +391,7 @@ export function init(context) {
     { instanceColor: true, name: 'boss-laser' },
   );
   laserMesh.renderOrder = RENDER.decals.telegraph.order + 1;
+  initMario(); // § E6.BOSS : fils, câbles, ombre du Marionnettiste
 }
 
 /**
@@ -379,12 +406,27 @@ function applyRank(wave) {
   summonType = MUT[BMUT.SUMMON_TYPE] | 0;
   summonCount = MUT[BMUT.SUMMON_COUNT] | 0;
   droneCount = MUT[BMUT.DRONES] | 0;
-  for (let a = 1; a < NATK; a++) {
+  allowed.fill(0);
+  for (let a = 1; a < NATK_BASE; a++) {
     const phases = BOSS.attacks[ATTACK_KEYS[a]].phases;
     for (let p = 1; p <= 3; p++) allowed[a * 4 + p] = phases.indexOf(p) >= 0 ? 1 : 0;
   }
   if (beams === 0) for (let p = 1; p <= 3; p++) allowed[ATK_SWEEP * 4 + p] = 0;
   if (MUT[BMUT.MORTAR_P1] === 1) allowed[ATK_MORTAR * 4 + 1] = 1;
+  //#region e6:C1
+  // Boss d'introduction : seules les attaques de BOSS_INTRO.attaques restent permises, annoncées BOSS_INTRO.annonce s.
+  intro = bossIntro(bossWave);
+  if (intro) {
+    for (let a = 1; a < NATK; a++) {
+      if (BOSS_INTRO.attaques.indexOf(ATTACK_KEYS[a]) >= 0) continue;
+      for (let p = 1; p <= 3; p++) allowed[a * 4 + p] = 0;
+    }
+  }
+  teleSlam = intro ? BOSS_INTRO.annonce : BOSS.attacks.slam.telegraph;
+  teleCharge = intro ? BOSS_INTRO.annonce : BOSS.attacks.charge.telegraph;
+  //#endregion e6:C1
+  rangC2b(); // § E6.C2b : rang 5 (fissure) et boss final (attaques par phase, seuils, drones, invocations)
+  rangMario(); // § E6.BOSS : le boss final est le Marionnettiste (ses attaques à la place de toutes les autres)
   bossAnim.setTypeInvocation(summonType); // le robot qui sort de la trappe est celui qu'il invoque
 }
 
@@ -510,6 +552,11 @@ export function reset() {
   ignited = false;
   slamLeft = 0;
   sweepHit = 0;
+  atkC2bReset(); // § E6.C2b
+  resetMario(); // § E6.BOSS
+  mario = false;
+  marioEntree = false;
+  mMorts = 0;
   atkCd.fill(0);
   T.fill(0);
   enemies.SHIELDRING[4] = 0;
@@ -531,13 +578,21 @@ export function reset() {
   render.commit(ringMesh, 0);
   render.commit(quadMesh, 0);
   render.commit(laserMesh, 0);
+  mCorps.setVisible(false); // § E6.BOSS
+  if (camera.ZOOM_PLAFOND) camera.ZOOM_PLAFOND[0] = 0;
+  if (ombreMesh !== null) ombreMesh.visible = false;
+  if (lotFils !== null) envoyer(lotFils, 0, view.widthPx, view.heightPx);
+  if (lotCables !== null) envoyer(lotCables, 0, view.widthPx, view.heightPx);
+  if (lotOmbres !== null) envoyer(lotOmbres, 0, view.widthPx, view.heightPx);
   bossCorps.reset();
   bossAnim.reset();
 }
 
 /** Lancé par waves (et par __game.spawnBoss) : alarme, marque au sol, chute, puis apparition dans E. */
+let arrWaveDrop = 1; // § E6.BOSS : vague de l'arrivée en cours de calcul (hauteur du boss dans setDropPoint)
 export function spawn(wave) {
   if (isActive()) return;
+  arrWaveDrop = wave;
   const A = BOSS.arrival;
   // Point de chute : à spawnDist du joueur, en direction du centre de l'arène (vers le haut de l'écran si le
   // joueur est au centre), figé maintenant.
@@ -574,6 +629,11 @@ export function spawn(wave) {
     T[T_AZ] = z0;
   }
   arrWave = wave;
+  if (marioBoss(wave) && modeleFinal) {
+    T[T_ROT] = Math.atan2(P.x - T[T_AX], P.z - T[T_AZ]);
+    spawnMario(); // § E6.BOSS : entrée en scène du Marionnettiste (descente suspendue)
+    return;
+  }
   arrival = A_ALARM;
   T[T_ARR] = 0;
   T[T_DROP_Y] = A.dropHeight;
@@ -599,7 +659,8 @@ function setDropPoint(dx, dz) {
   const hud = A.hudTopFrac > 0 ? A.hudTopFrac * 2 * view.halfD : (A.hudTopPx / view.pxPerMeter) * (view.halfD / view.halfH);
   //#endregion
   const maxA = view.halfW - A.screenMargin;
-  const maxUp = view.halfD - (hud > A.screenMargin ? hud : A.screenMargin) - BOSS.height * view.groundPerHeight; // sa tête dépasse vers le haut
+  const hb = marioBoss(arrWaveDrop) ? BOSS_MARIO.hauteur + BOSS_MARIO.vol.hauteur[0] : BOSS.height; // § E6.BOSS : le Marionnettiste est plus grand
+  const maxUp = view.halfD - (hud > A.screenMargin ? hud : A.screenMargin) - hb * view.groundPerHeight; // sa tête dépasse vers le haut
   const maxDown = view.halfD - A.screenMargin;
   if ((a < 0 ? -a : a) * dist > maxA) dist = maxA / (a < 0 ? -a : a);
   if (b > 0 && b * dist > maxUp) dist = maxUp / b;
@@ -608,7 +669,9 @@ function setDropPoint(dx, dz) {
   //#region e5:AB-camera-3p
   // § E5.AB.12 : perspective — le rectangle de view englobe le trapèze vu (plus large et plus profond que l'écran vers
   // le bas) : le point est vérifié par la vraie projection (pieds, sommet), sous la bande du HUD, et rapproché sinon
-  if (view.persp === 1) {
+  // § E6.CAM3P : en 3e personne, le point de chute suit le champ de jeu (celui de l'ancienne Caméra libre, même lacet) —
+  // la vraie projection d'une vue rasante ramènerait un boss de 12 m à minDist de l'agent
+  if (view.persp === 1 && !(camera.getMode3P && camera.getMode3P())) {
     const mp = A.screenMargin * view.visPxPerMeter;
     const haut = (A.hudTopFrac > 0 ? A.hudTopFrac : 0.2) * view.heightPx;
     for (let k = 0; k < 16 && dist > A.minDist; k++) {
@@ -617,7 +680,7 @@ function setDropPoint(dx, dz) {
       PJD[2] = P.z + dz * dist;
       camera.ecranT(PJD);
       const ok0 = PJD[5] === 1 && PJD[3] > mp && PJD[3] < view.widthPx - mp && PJD[4] < view.heightPx - mp;
-      PJD[1] = BOSS.height;
+      PJD[1] = hb;
       camera.ecranT(PJD);
       if (ok0 && PJD[4] > haut) break;
       dist *= 0.88;
@@ -651,7 +714,7 @@ export function getPhase() {
     if (en > 0 && E.hp[i] <= en * E.maxHp[i]) return 3;
     if (phase === 2) return 2;
   }
-  return E.hp[i] > BOSS.phase2At * E.maxHp[i] ? 1 : 2;
+  return E.hp[i] > C2B[C_P2AT] * E.maxHp[i] ? 1 : 2; // § E6.C2b : BOSS.phase2At, ou 66 % pour le boss final
 }
 
 /** Rang du boss suivi (1 à la vague 5, 2 à la vague 10…) : lu par l'interface (libellé de la barre). */
@@ -670,12 +733,14 @@ export function clearHazards() {
   mortarLeft = 0;
   summonLeft = 0;
   slamLeft = 0;
+  atkC2bReset(); // § E6.C2b
+  clearMario(); // § E6.BOSS
   if (curAttack === ATK_NONE) return;
   curAttack = ATK_NONE;
   const i = E.bossIndex;
   if (i < 0 || E.alive[i] === 0 || E.uid[i] !== trackedUid) return;
   const st = E.state[i];
-  if (st === S_SLAM || st === S_AIM || st === S_RUSH || st === S_CAST || st === S_SUMMON || st === S_SWEEP) {
+  if (st === S_SLAM || st === S_AIM || st === S_RUSH || st === S_CAST || st === S_SUMMON || st === S_SWEEP || st === S_LASER) {
     E.state[i] = S_CHASE;
     const gap = BOSS.attackGap[phase - 1] * MUT[BMUT.CD_MUL];
     if (E.cd[i] < gap) E.cd[i] = gap;
@@ -724,6 +789,8 @@ export function onDeath(i, flags) {
   if (BOSS.death.killMinions) enemies.killAll((flags & (DMG.SILENT | DMG.NO_LOOT)) | (BOSS.death.minionLoot ? 0 : DMG.NO_LOOT));
   // 4. plus rien d'actif
   clearHazards();
+  if (mario) mMorts++; // § E6.BOSS : l'exploit (purge.js le lit)
+  resetMario(); // § E6.BOSS : les pantins sont morts avec lui (killMinions) ; rien ne reste tenu
   arrival = A_NONE;
   trackedUid = 0;
   phase = 1;
@@ -769,6 +836,10 @@ export function update(dt) {
 
 /** Alarme, chute, impact, puis apparition dans E (nouvel essai à chaque image si E est plein). */
 function updateArrival(dt) {
+  if (arrival === A_MARIO) {
+    entreeMario(dt); // § E6.BOSS
+    return;
+  }
   const A = BOSS.arrival;
   if (arrival === A_ALARM) {
     T[T_ARR] += dt;
@@ -814,7 +885,11 @@ function updateArrival(dt) {
   }
   // § E4.T.3 : le boss d'une vague de boss suit la prise en main des robots de sa vague (vague 5 : dégâts × 0,55) ;
   // § E5.A.2 : ses PV sont bossPvMul (vague 5 : 3 000 PV, décision de Femz du 17/11)
-  const i = enemies.spawn(ENEMY.BOSS, T[T_AX], T[T_AZ], bossPvMul(arrWave), waveDmgMul(Math.max(1, arrWave)) * bossPriseEnMain(arrWave, 'dmg'));
+  // § E6.C1 : boss d'introduction (vague 5) — ses coups (frappe, ruée, contact) × BOSS_INTRO.degats
+  const dmgIntro = bossIntro(arrWave) ? BOSS_INTRO.degats : 1;
+  // § E6.C2 (G9) : PV = base du rang × niveau du joueur (bossPvC2) ; dégâts sur la courbe des boss (bossDegatsC2) ;
+  // BOSS_C2.actif = false (ou boss hors vague de boss) : bossPvMul et waveDmgMul × bossPriseEnMain, comme avant
+  const i = enemies.spawn(ENEMY.BOSS, T[T_AX], T[T_AZ], bossPvC2(arrWave, run.level), bossDegatsC2(arrWave) * dmgIntro);
   if (i < 0) return; // E plein (ou un autre boss posé entre-temps) : nouvel essai à l'image suivante
   arrival = A_NONE;
   adopt(i, arrWave);
@@ -853,7 +928,8 @@ function spawnShieldDrones(i) {
   if (droneCount === 0) return;
   countShields();
   const S = BOSS.shieldDrones;
-  const hp = S.hp * bossHpMul(bossWave) * bossPriseEnMain(bossWave, 'hp'); // § E4.T.3
+  const hp = droneBouclierPvC2(bossWave); // § E4.T.3 ; § E6.C2 : PV de la horde de C7 (avant : × bossHpMul × bossPriseEnMain)
+  const dd = droneBouclierDegatsC2(bossWave); // § E6.C2 : dégâts de la horde (null : ceux du boss, comme avant)
   const ring = enemies.SHIELDRING;
   ring[0] = E.x[i];
   ring[1] = E.z[i];
@@ -865,7 +941,7 @@ function spawnShieldDrones(i) {
     const a = (k / droneCount) * TWO_PI;
     const x = E.x[i] + Math.sin(a + T[T_ORBIT]) * S.orbitRadius;
     const z = E.z[i] + Math.cos(a + T[T_ORBIT]) * S.orbitRadius;
-    const j = enemies.spawn(ENEMY.DRONE, x, z, 1, E.mul[i]);
+    const j = enemies.spawn(ENEMY.DRONE, x, z, 1, dd === null ? E.mul[i] : dd);
     if (j < 0) break;
     E.hp[j] = hp;
     E.maxHp[j] = hp;
@@ -892,11 +968,13 @@ function adopt(i, wave) {
   slamLeft = 0;
   sweepHit = 0;
   zCount = 0;
+  atkC2bReset(); // § E6.C2b
   atkCd.fill(0);
   E.state[i] = S_CHASE;
   E.timer[i] = 0;
   E.cd[i] = BOSS.firstAttackDelay;
   E.glow[i] = 0;
+  if (mario) adoptMario(i); // § E6.BOSS
   T[T_LEAN] = 0;
   T[T_LIFT] = 0;
   T[T_SHAKE] = 0;
@@ -920,6 +998,7 @@ function addZone(kind, x, z, r, seconds, value) {
   zV[k] = value;
   zRot[k] = 0;
   zLen[k] = 0;
+  zTic[k] = 0;
   return k;
 }
 
@@ -941,6 +1020,7 @@ function removeZone(k) {
   zV[k] = zV[last];
   zRot[k] = zRot[last];
   zLen[k] = zLen[last];
+  zTic[k] = zTic[last];
 }
 
 /** Fin d'une attaque liée au corps du boss : pause commune, puis récupération (ou marche tout de suite). */
@@ -959,7 +1039,7 @@ function endAttack(i, recover) {
 
 function startSlam(i) {
   const S = BOSS.attacks.slam;
-  if (addZone(Z_SLAM, E.x[i], E.z[i], S.radius, S.telegraph, S.dmg * E.mul[i]) < 0) return;
+  if (addZone(Z_SLAM, E.x[i], E.z[i], S.radius, teleSlam, S.dmg * E.mul[i]) < 0) return; // § E6.C1 : teleSlam
   curAttack = ATK_SLAM;
   atkCd[ATK_SLAM] = S.cooldown[phase - 1] * MUT[BMUT.CD_MUL];
   slamLeft = phase === 3 ? BOSS.enrage.slamRepeat : 1; // enragé : la frappe retombe plusieurs fois, chacune annoncée
@@ -970,7 +1050,7 @@ function startSlam(i) {
 
 function startCharge(i) {
   const C = BOSS.attacks.charge;
-  const k = addZone(Z_CHARGE, E.x[i], E.z[i], C.width * 0.5, C.telegraph, C.dmg * E.mul[i]);
+  const k = addZone(Z_CHARGE, E.x[i], E.z[i], C.width * 0.5, teleCharge, C.dmg * E.mul[i]); // § E6.C1 : teleCharge
   if (k < 0) return;
   zRot[k] = E.rot[i];
   zLen[k] = C.length + C.width * 0.5; // le corps dépasse le point d'arrivée d'une demi-largeur
@@ -1147,6 +1227,7 @@ function enterPhase(i, to) {
   mortarLeft = 0;
   summonLeft = 0;
   slamLeft = 0;
+  atkC2bReset(); // § E6.C2b
   curAttack = ATK_NONE;
   E.state[i] = S_STUN;
   E.timer[i] = C.stunSeconds;
@@ -1161,6 +1242,8 @@ function enterPhase(i, to) {
   camera.addTrauma(C.trauma, TRAUMA.BOSS);
   audio.play(SFX.BOSS_PHASE);
   fx.spawnRing(E.x[i], E.z[i], C.ringRadius, BOSS.telegraphColor);
+  phaseC2b(to); // § E6.C2b : l'attaque neuve de la phase se montre vite
+  phaseMario(to); // § E6.BOSS
   spawnShieldDrones(i);
 }
 
@@ -1170,8 +1253,13 @@ function updateZones(dt) {
   for (let k = zCount - 1; k >= 0; k--) {
     const kind = zKind[k];
     if (kind === Z_LANE) continue; // suit la ruée : retirée quand elle s'arrête
+    if (kind >= Z_ACCROCHE && zoneMario(k, dt)) continue; // § E6.BOSS : zones du Marionnettiste
     if (kind === Z_BEAM) {
       sweepStep(k, dt); // le rayon tourne : dégâts au passage, fin du balayage
+      continue;
+    }
+    if (kind === Z_LASER || kind === Z_TROU) {
+      ticC2b(k, dt); // § E6.C2b : laser qui suit, sol ouvert — dégâts par tics, fin de l'attaque
       continue;
     }
     const t = zT[k] - dt;
@@ -1187,6 +1275,10 @@ function updateZones(dt) {
       zT[k] = A.sweep.seconds;
       zD[k] = A.sweep.seconds;
       audio.play(SFX.BOSS_LASER, zX[k], zZ[k]);
+      continue;
+    }
+    if (kind === Z_LASER_A || kind === Z_SOL) {
+      echeanceC2b(k); // § E6.C2b : fin de l'annonce — le laser part, le sol s'ouvre
       continue;
     }
     if (kind === Z_CHARGE) {
@@ -1213,7 +1305,7 @@ function updateZones(dt) {
       audio.play(SFX.BOSS_SLAM, x, z);
       fx.hitstop();
       T[T_SQUASH] = BOSS.anim.slamSquash;
-      if (i >= 0 && --slamLeft > 0 && addZone(Z_SLAM, E.x[i], E.z[i], r, A.slam.telegraph, v) >= 0) {
+      if (i >= 0 && --slamLeft > 0 && addZone(Z_SLAM, E.x[i], E.z[i], r, teleSlam, v) >= 0) { // § E6.C1 : teleSlam
         audio.play(SFX.BOSS_TELEGRAPH); // enragé : la frappe suivante de la série est annoncée à son tour (il reste en S_SLAM)
       } else if (i >= 0) endAttack(i, A.slam.recover);
       else curAttack = ATK_NONE;
@@ -1229,7 +1321,7 @@ function updateZones(dt) {
       // Un −1 est abandonné. Le plafond de vivants du cahier (400) vaut aussi pour les invocations.
       if (E.aliveCount < WAVES.maxAlive) {
         const w = run.wave > 1 ? run.wave : 1;
-        if (enemies.spawn(summonType, x, z, waveHpMul(w) * bossPriseEnMain(w, 'hp'), waveDmgMul(w) * bossPriseEnMain(w, 'dmg')) >= 0) { // § E4.T.3
+        if (enemies.spawn(typeInvocC2b(), x, z, invocPvC2(w), invocDegatsC2(w)) >= 0) { // § E4.T.3 ; § E6.C2 : horde de C7 ; § E6.C2b : « tout le monde » (final, phase 3)
           nSummoned++;
           fx.spawnRing(x, z, r * A.summon.ringScale, BOSS.telegraphColor);
         }
@@ -1238,12 +1330,16 @@ function updateZones(dt) {
         if (i >= 0) endAttack(i, A.summon.recover);
         else curAttack = ATK_NONE;
       }
-    }
+    } else if (kind === Z_FISSURE || kind === Z_PILIER) impactC2b(kind, x, z, r, v); // § E6.C2b
   }
 }
 
 /** IA, déplacement et pose du boss. Seul endroit où E.x, E.z, E.vx, E.vz et E.rot du boss sont écrits. */
 function updateBoss(i, dt) {
+  if (mario) {
+    updateMario(i, dt); // § E6.BOSS : le Marionnettiste vole et attaque à sa façon
+    return;
+  }
   const A = BOSS.attacks;
   const M = BOSS.anim;
 
@@ -1258,7 +1354,8 @@ function updateBoss(i, dt) {
   // Phase 2 sous BOSS.phase2At, phase 3 (enragé, § E1.D) sous le seuil du rang : une fois pour toutes.
   const en = MUT[BMUT.ENRAGE_AT];
   if (phase < 3 && en > 0 && E.hp[i] <= en * E.maxHp[i]) enterPhase(i, 3);
-  else if (phase === 1 && E.hp[i] <= BOSS.phase2At * E.maxHp[i]) enterPhase(i, 2);
+  else if (phase === 1 && E.hp[i] <= C2B[C_P2AT] * E.maxHp[i]) enterPhase(i, 2); // § E6.C2b : BOSS.phase2At (66 % : boss final)
+  if (pilAVenir > 0) piliersStep(i, dt); // § E6.C2b : les piliers d'une salve suivent le joueur, un toutes les `ecart` s
   const p = phase - 1;
 
   // Orbite des drones-boucliers (§ E1.D) : elle suit le boss et tourne ; lue par enemies.update à l'image suivante.
@@ -1285,6 +1382,7 @@ function updateBoss(i, dt) {
   if (E.state[i] === S_CHASE && curAttack === ATK_NONE && E.cd[i] <= 0 && P.alive) {
     if (allowed[ATK_SUMMON * 4 + phase] === 1 && atkCd[ATK_SUMMON] <= 0 && E.aliveByType[summonType] < A.summon.maxAlive && E.aliveCount < WAVES.maxAlive) startSummon(i);
     else if (allowed[ATK_SLAM * 4 + phase] === 1 && atkCd[ATK_SLAM] <= 0 && d <= A.slam.triggerDist) startSlam(i);
+    else if (choisirC2b(i, d)) {} // § E6.C2b : fissure (rang 5) ; laser, sol, piliers (final)
     else if (allowed[ATK_SWEEP * 4 + phase] === 1 && atkCd[ATK_SWEEP] <= 0 && d <= A.sweep.maxDist) startSweep(i);
     else if (allowed[ATK_MORTAR * 4 + phase] === 1 && atkCd[ATK_MORTAR] <= 0) startMortar(i);
     else if (allowed[ATK_CHARGE * 4 + phase] === 1 && atkCd[ATK_CHARGE] <= 0 && d >= A.charge.minDist) startCharge(i);
@@ -1407,6 +1505,26 @@ function updateBoss(i, dt) {
         if (flashDue) ignite();
         E.state[i] = S_CHASE;
         E.cd[i] = BOSS.phaseChange.resumeDelay;
+      }
+      break;
+    }
+    case S_LASER: {
+      // § E6.C2b : laser qui suit — pendant l'annonce il se tourne vers le cap visé ; ensuite son corps suit le rayon.
+      let k = findZone(Z_LASER);
+      if (k >= 0) {
+        rot = zRot[k];
+        tLean = M.castLean;
+        tShake = M.aimShake;
+        tGlow = M.telegraphGlow;
+      } else {
+        k = findZone(Z_LASER_A);
+        const u = k >= 0 ? 1 - zT[k] / zD[k] : 1;
+        T[T_TELE] = u;
+        if (k >= 0) wantRot = zRot[k];
+        turn = BOSS.attacks.sweep.aimTurnRate;
+        tLean = -M.aimLean * u;
+        if (M.telegraphGlow * u > tGlow) tGlow = M.telegraphGlow * u;
+        if (k < 0) E.state[i] = S_CHASE; // annonce effacée (fin de vague) : il reprend sa marche
       }
       break;
     }
@@ -1549,7 +1667,9 @@ export function sync() {
   // Pose du maillage : position, cap, penché vers l'avant, roulis, écrasement — rassemblés dans T (voir T_PX),
   // puis écrits en une fois dans la matrice du maillage.
   let shown = false;
-  if (i >= 0 && E.alive[i] === 1) {
+  if (mario || arrival === A_MARIO) {
+    // § E6.BOSS : le corps d'OVERCLOCK reste caché (le Marionnettiste a le sien, syncMario)
+  } else if (i >= 0 && E.alive[i] === 1) {
     // ----- Boss dans E : position et cap de la simulation, pose procédurale par-dessus
     shown = true;
     const sw = Math.sin(T[T_WALK]);
@@ -1629,7 +1749,7 @@ export function sync() {
 
   // ----- Fenêtre sur le joueur : ouverte dès que le maillage est affiché ; le shader ne retire que ce qui est
   // DEVANT le joueur. Le centre est reculé d'un rayon le long de l'axe de visée : ce qui frôle son dos saute aussi.
-  if (shown && P.alive && revealReady) {
+  if (shown && P.alive && revealReady && !mario) {
     const back = P.radius;
     uHole.x = P.x + uHoleDir.x * back;
     uHole.y = PLAYER.height * 0.5 + uHoleDir.y * back;
@@ -1650,6 +1770,7 @@ export function sync() {
   let n = 0;
   let lane = -1;
   let sweepK = -1;
+  let laserK = -1; // § E6.C2b
   const mark = arrival === A_ALARM || arrival === A_DROP;
   for (let k = mark ? -1 : 0; k < zCount; k++) {
     let zx;
@@ -1666,6 +1787,7 @@ export function sync() {
       u = (arrival === A_ALARM ? T[T_ARR] : A.alarmSeconds + T[T_ARR]) / (A.alarmSeconds + A.dropSeconds);
     } else {
       const kind = zKind[k];
+      if (kind === Z_FILB_A || kind === Z_FILB || kind === Z_RAPPEL_A || kind === Z_RAPPEL) continue; // § E6.BOSS : lignes (quadsMario)
       if (kind === Z_CHARGE || kind === Z_LANE) {
         lane = k;
         continue;
@@ -1674,10 +1796,14 @@ export function sync() {
         sweepK = k; // arc du balayage laser : dessiné avec les rectangles du couloir, plus bas
         continue;
       }
+      if (kind === Z_LASER_A || kind === Z_LASER) {
+        laserK = k; // § E6.C2b : laser qui suit, dessiné avec les rectangles et les rayons, plus bas
+        continue;
+      }
       zx = zX[k];
       zz = zZ[k];
       r = zR[k];
-      u = 1 - zT[k] / zD[k];
+      u = kind === Z_TROU ? 1 : 1 - zT[k] / zD[k]; // § E6.C2b : sol ouvert = cercle plein
       under = kind === Z_SLAM;
     }
     if (n + DISC_PER_ZONE > DISC_CAP) break;
@@ -1910,6 +2036,8 @@ export function sync() {
       }
     }
   }
+  if (laserK >= 0) nq = laserLigneC2b(laserK, nq); // § E6.C2b : ligne d'annonce du laser qui suit
+  nq = syncMario(i, nq); // § E6.BOSS : corps, ombre, câbles et fils du Marionnettiste ; ses lignes au sol
   render.commit(quadMesh, nq);
 
   // ----- Liens des drones-boucliers (§ E1.D) : un trait fin de chaque drone au torse du boss, tant qu'il le protège.
@@ -1934,6 +2062,8 @@ export function sync() {
       writeSegment(nl++);
     }
   }
+  if (laserK >= 0 && shown && zKind[laserK] === Z_LASER) nl = laserRayonC2b(laserK, nl); // § E6.C2b : le rayon qui suit
+  if (finalB && pilVivants > 0) nl = colonnesC2b(nl); // § E6.C2b : colonnes des piliers qui tombent
   render.commit(laserMesh, nl);
 }
 
@@ -1981,6 +2111,1890 @@ function writeSegment(n) {
   c[q + 2] = SEG[7];
 }
 
+//#region e6:C2b
+// =====================================================================================================================
+// § E6.C2b — boss de rang 5 (FISSURE) et boss final de la vague 30 (« Cœur de l'AGI » : piliers, laser qui suit, sol qui se
+// dérobe, « tout le monde » en phase 3). Réglages : BOSS_C2B (config, région e6:C2b). Chaque attaque est ANNONCÉE au sol
+// avant de frapper (cercle qui se remplit, ligne qui clignote) et s'esquive en bougeant. Aucune allocation par image : les
+// flottants vivent dans C2B (tableau typé), les compteurs sont des entiers, les zones sont celles du pool commun.
+// =====================================================================================================================
+const C_P2AT = 0; // part des PV sous laquelle la phase 2 commence (BOSS.phase2At ; 66 % pour le boss final)
+const C_PIL_T = 1; // s avant le prochain pilier de la salve
+const C2B = new Float64Array(2);
+C2B[C_P2AT] = BOSS.phase2At;
+let finalB = false; // le boss suivi est le boss final
+let rang5B = false; // le boss suivi est le boss de rang 5 (fissure)
+let pilAVenir = 0; // piliers de la salve encore à poser
+let pilVivants = 0; // cercles de piliers posés, pas encore tombés
+let fissVivants = 0; // cercles de la fissure pas encore frappés
+let solVivants = 0; // zones du sol pas encore refermées
+let tlm = 0; // « tout le monde » : prochain type de la liste
+let nFissures = 0;
+let nSalvesPiliers = 0;
+let nPiliersPoses = 0;
+let nPiliersTombes = 0;
+let nLasers = 0;
+let nLaserHits = 0;
+let nSols = 0;
+let nSolHits = 0;
+let nToutLeMonde = 0;
+let tlmTypes = 0; // masque des types sortis par « tout le monde » (tests)
+
+/** applyRank : règles du rang 5 et du boss final (une fois par boss). */
+function rangC2b() {
+  finalB = finalC2b(bossWave);
+  rang5B = !finalB && rang5C2b(bossWave);
+  C2B[C_P2AT] = BOSS.phase2At;
+  tlm = 0;
+  if (rang5B) {
+    const ph = BOSS_C2B.rang5.fissure.phases;
+    for (let k = 0; k < ph.length; k++) allowed[ATK_FISSURE * 4 + ph[k]] = 1;
+    if (BOSS_C2B.rang5.sansObusPhase1) allowed[ATK_MORTAR * 4 + 1] = 0;
+  }
+  if (finalB) {
+    const F = BOSS_C2B.final;
+    for (let a = 1; a < NATK; a++) for (let p = 1; p <= 3; p++) allowed[a * 4 + p] = F.attaques[p - 1].indexOf(ATTACK_KEYS[a]) >= 0 ? 1 : 0;
+    C2B[C_P2AT] = F.seuils[0];
+    MUT[BMUT.ENRAGE_AT] = F.seuils[1];
+    MUT[BMUT.DRONES] = F.drones;
+    droneCount = F.drones;
+    beams = 0;
+    summonType = F.invocationPhase2;
+    summonCount = F.toutLeMonde.parInvocation;
+  }
+}
+
+/** Attaques neuves en cours : oubliées (fin de vague, changement de phase, prise en charge, reset). */
+function atkC2bReset() {
+  pilAVenir = 0;
+  pilVivants = 0;
+  fissVivants = 0;
+  solVivants = 0;
+  C2B[C_PIL_T] = 0;
+}
+
+/** enterPhase : l'attaque neuve de la phase du boss final se montre vite (BOSS_C2B.final.nouvelleApres). */
+function phaseC2b(to) {
+  if (!finalB) return;
+  const F = BOSS_C2B.final;
+  if (to === 2) atkCd[ATK_LASER] = F.nouvelleApres;
+  else if (to === 3) atkCd[ATK_SOL] = F.nouvelleApres;
+}
+
+function okC2b(a) {
+  return allowed[a * 4 + phase] === 1 && atkCd[a] <= 0;
+}
+
+/** Choix d'une attaque neuve (après l'invocation et la frappe, avant le balayage, les obus et la ruée). Vrai si lancée. */
+function choisirC2b(i, d) {
+  if (finalB) {
+    // le sol d'abord (signature de la phase 3) : derrière le laser, sa recharge ne finissait jamais avant celle du laser
+    if (okC2b(ATK_SOL) && startSol(i)) return true;
+    if (okC2b(ATK_LASER) && d <= BOSS_C2B.final.laser.distMax && startLaser(i)) return true;
+    if (okC2b(ATK_PILIERS) && startPiliers(i)) return true;
+    return false;
+  }
+  const F = BOSS_C2B.rang5.fissure;
+  return rang5B && okC2b(ATK_FISSURE) && d >= F.distMin && d <= F.distMax && startFissure(i);
+}
+
+/** Fin d'une attaque neuve dont le boss marche déjà (fissure, piliers, sol) : pause commune, comme les obus. */
+function finAtkC2b() {
+  curAttack = ATK_NONE;
+  const i = E.bossIndex;
+  if (i >= 0) E.cd[i] = BOSS.attackGap[phase - 1] * MUT[BMUT.CD_MUL];
+}
+
+/** FISSURE (rang 5) : ligne de cercles de ses pieds vers le joueur, visée figée, impacts qui s'éloignent de lui. */
+function startFissure(i) {
+  const F = BOSS_C2B.rang5.fissure;
+  let ux = P.x - E.x[i];
+  let uz = P.z - E.z[i];
+  const d = Math.sqrt(ux * ux + uz * uz);
+  if (d < 1e-3) return false;
+  ux /= d;
+  uz /= d;
+  const lim = WORLD.half - F.rayon * 0.5;
+  const dmg = F.degats * E.mul[i];
+  let made = 0;
+  for (let k = 0; k < F.cercles; k++) {
+    const dist = BODY_R + F.rayon + F.pas * k;
+    const x = E.x[i] + ux * dist;
+    const z = E.z[i] + uz * dist;
+    if (x > lim || x < -lim || z > lim || z < -lim) break; // la fissure s'arrête au bord de l'arène
+    if (addZone(Z_FISSURE, x, z, F.rayon, F.annonce + k * F.ecart, dmg) >= 0) made++;
+  }
+  if (made === 0) return false;
+  fissVivants = made;
+  curAttack = ATK_FISSURE;
+  atkCd[ATK_FISSURE] = F.recharge[phase - 1] * MUT[BMUT.CD_MUL];
+  E.rot[i] = Math.atan2(ux, uz);
+  E.state[i] = S_CAST;
+  E.timer[i] = F.castSeconds;
+  nFissures++;
+  audio.play(SFX.BOSS_TELEGRAPH);
+  return true;
+}
+
+/** PILIERS (final) : une salve de `nombre` cercles, posés un à un sur le joueur (piliersStep), qui tombent après `annonce` s. */
+function startPiliers(i) {
+  const Pl = BOSS_C2B.final.piliers;
+  pilAVenir = Pl.nombre;
+  pilVivants = 0;
+  C2B[C_PIL_T] = 0;
+  curAttack = ATK_PILIERS;
+  atkCd[ATK_PILIERS] = Pl.recharge[phase - 1] * MUT[BMUT.CD_MUL];
+  E.state[i] = S_CAST;
+  E.timer[i] = Pl.castSeconds;
+  nSalvesPiliers++;
+  audio.play(SFX.BOSS_ANNONCE_OBUS);
+  return true;
+}
+
+/** Un pas de la salve de piliers : à l'échéance, un cercle là où est le joueur. */
+function piliersStep(i, dt) {
+  const Pl = BOSS_C2B.final.piliers;
+  C2B[C_PIL_T] -= dt;
+  if (C2B[C_PIL_T] > 0) return;
+  C2B[C_PIL_T] += Pl.ecart;
+  pilAVenir--;
+  const lim = WORLD.half - 1;
+  const x = P.x > lim ? lim : P.x < -lim ? -lim : P.x;
+  const z = P.z > lim ? lim : P.z < -lim ? -lim : P.z;
+  if (P.alive && addZone(Z_PILIER, x, z, Pl.rayon, Pl.annonce, Pl.degats * E.mul[i]) >= 0) {
+    pilVivants++;
+    nPiliersPoses++;
+    audio.play(SFX.BOSS_TELEGRAPH);
+  }
+  if (pilAVenir <= 0 && pilVivants <= 0 && curAttack === ATK_PILIERS) finAtkC2b();
+}
+
+/** Impact d'un cercle de fissure ou de pilier (zone déjà retirée). */
+function impactC2b(kind, x, z, r, v) {
+  const M = BOSS.attacks.mortar;
+  nStrikes++;
+  damage.explode(x, z, r, 0, v, DMG_SRC.BOSS, DMG.NONE, FXK.BOSS_SLAM, M.trauma, M.punch, 0, -1, kind === Z_FISSURE ? CAUSE.BOSS_FISSURE : CAUSE.BOSS_PILIER);
+  audio.play(SFX.BOSS_SLAM, x, z);
+  if (kind === Z_FISSURE) {
+    if (--fissVivants <= 0 && curAttack === ATK_FISSURE) finAtkC2b();
+  } else {
+    nPiliersTombes++;
+    if (--pilVivants <= 0 && pilAVenir <= 0 && curAttack === ATK_PILIERS) finAtkC2b();
+  }
+}
+
+/** LASER QUI SUIT (final) : ligne d'annonce pointée sur le joueur, figée ; puis le rayon tourne vers lui, lentement. */
+function startLaser(i) {
+  const L = BOSS_C2B.final.laser;
+  const k = addZone(Z_LASER_A, E.x[i], E.z[i], L.largeur * 0.5, L.annonce, L.degats * E.mul[i]);
+  if (k < 0) return false;
+  zRot[k] = Math.atan2(P.x - E.x[i], P.z - E.z[i]);
+  zLen[k] = L.longueur;
+  curAttack = ATK_LASER;
+  atkCd[ATK_LASER] = L.recharge[phase - 1] * MUT[BMUT.CD_MUL];
+  E.state[i] = S_LASER;
+  nLasers++;
+  audio.play(SFX.BOSS_ANNONCE_BALAYAGE);
+  return true;
+}
+
+/**
+ * SOL QUI SE DÉROBE (final) : `zones` grands cercles, le 1er sous le joueur, les autres autour de lui hors d'un arc de sortie
+ * (sortie : un point où il peut aller, même règle que les obus). Annoncés, puis ouverts `duree` s (Z_TROU).
+ */
+function startSol(i) {
+  const S = BOSS_C2B.final.sol;
+  const M = BOSS.attacks.mortar;
+  const lim = WORLD.half - 1;
+  const px = P.x;
+  const pz = P.z;
+  const reach = S.rayon + P.radius;
+  const exitDist = reach + M.exitMargin;
+  let safe = 0;
+  let found = false;
+  for (let t = 0; t < M.exitTries && !found; t++) {
+    safe = rand() * TWO_PI;
+    const cx = Math.cos(safe) * exitDist;
+    const cz = Math.sin(safe) * exitDist;
+    found = standable(px + cx, pz + cz) && standable(px + cx * 0.5, pz + cz * 0.5);
+  }
+  if (!found) safe = px * px + pz * pz > 1e-6 ? Math.atan2(-pz, -px) : 0;
+  const sx = px + Math.cos(safe) * exitDist;
+  const sz = pz + Math.sin(safe) * exitDist;
+  const keep = reach + M.exitClear;
+  const half = (S.sortie * Math.PI) / 360;
+  const others = S.zones - 1;
+  const dmg = S.degats * E.mul[i];
+  let made = 0;
+  for (let k = 0; k < S.zones; k++) {
+    let x = px > lim ? lim : px < -lim ? -lim : px;
+    let z = pz > lim ? lim : pz < -lim ? -lim : pz;
+    let ok = true;
+    if (k > 0) {
+      ok = false;
+      for (let t = 0; t < M.shellTries && !ok; t++) {
+        const a = safe + half + ((k - 1 + rand()) / others) * (TWO_PI - 2 * half);
+        const dist = S.ecartMin + rand() * (S.ecartMax - S.ecartMin);
+        x = px + Math.cos(a) * dist;
+        z = pz + Math.sin(a) * dist;
+        x = x > lim ? lim : x < -lim ? -lim : x;
+        z = z > lim ? lim : z < -lim ? -lim : z;
+        const ex = x - sx;
+        const ez = z - sz;
+        ok = ex * ex + ez * ez >= keep * keep;
+      }
+    }
+    if (ok && addZone(Z_SOL, x, z, S.rayon, S.annonce, dmg) >= 0) made++;
+  }
+  if (made === 0) return false;
+  solVivants = made;
+  curAttack = ATK_SOL;
+  atkCd[ATK_SOL] = S.recharge[phase - 1] * MUT[BMUT.CD_MUL];
+  E.state[i] = S_CAST;
+  E.timer[i] = S.castSeconds;
+  nSols++;
+  audio.play(SFX.BOSS_ANNONCE_INVOCATION);
+  return true;
+}
+
+/** Fin d'annonce : le laser part (Z_LASER_A → Z_LASER), le sol s'ouvre (Z_SOL → Z_TROU). */
+function echeanceC2b(k) {
+  const F = BOSS_C2B.final;
+  zTic[k] = 0;
+  if (zKind[k] === Z_LASER_A) {
+    zKind[k] = Z_LASER;
+    zT[k] = F.laser.duree;
+    zD[k] = F.laser.duree;
+    audio.play(SFX.BOSS_LASER, zX[k], zZ[k]);
+  } else {
+    zKind[k] = Z_TROU;
+    zT[k] = F.sol.duree;
+    zD[k] = F.sol.duree;
+    audio.play(SFX.BOSS_SLAM, zX[k], zZ[k]);
+    fx.spawnRing(zX[k], zZ[k], zR[k], BOSS.telegraphColor);
+  }
+}
+
+/** Un pas d'une zone qui blesse par tics : le laser tourne vers le joueur (vitesse bornée), le sol ouvert blesse qui s'y tient. */
+function ticC2b(k, dt) {
+  const F = BOSS_C2B.final;
+  const i = E.bossIndex;
+  let left = zT[k] - dt;
+  if (left < 0) left = 0;
+  zT[k] = left;
+  const tic = zTic[k] - dt;
+  zTic[k] = tic > 0 ? tic : 0;
+  const dx = P.x - zX[k];
+  const dz = P.z - zZ[k];
+  if (zKind[k] === Z_LASER) {
+    if (P.alive) {
+      let diff = Math.atan2(dx, dz) - zRot[k];
+      diff -= Math.round(diff / TWO_PI) * TWO_PI;
+      const mx = F.laser.vitesse * dt;
+      zRot[k] += diff > mx ? mx : diff < -mx ? -mx : diff;
+      const sn = Math.sin(zRot[k]);
+      const cs = Math.cos(zRot[k]);
+      const along = dx * sn + dz * cs;
+      const lat = dx * cs - dz * sn;
+      const reach = zR[k] + P.rayonDegats;
+      if (zTic[k] <= 0 && along > 0 && along <= zLen[k] + P.rayonDegats && lat * lat <= reach * reach) {
+        if (damage.hitPlayer(zV[k], HURT.BOSS, zX[k], zZ[k], CAUSE.BOSS_LASER) > 0) {
+          nLaserHits++;
+          zTic[k] = F.laser.tic;
+        }
+      }
+    }
+    if (left <= 0) {
+      removeZone(k);
+      if (i >= 0) endAttack(i, BOSS.attacks.sweep.recover);
+      else curAttack = ATK_NONE;
+    }
+    return;
+  }
+  // Z_TROU
+  if (zTic[k] <= 0 && P.alive && dx * dx + dz * dz < zR[k] * zR[k]) {
+    if (damage.hitPlayer(zV[k], HURT.BOSS, zX[k], zZ[k], CAUSE.BOSS_SOL) > 0) {
+      nSolHits++;
+      zTic[k] = F.sol.tic;
+    }
+  }
+  if (left <= 0) {
+    removeZone(k);
+    if (--solVivants <= 0 && curAttack === ATK_SOL) finAtkC2b();
+  }
+}
+
+/** Invocation : type du robot (boss final en phase 3 : « tout le monde », un de chaque type à tour de rôle). */
+function typeInvocC2b() {
+  if (!finalB || phase !== 3) return summonType;
+  const T = BOSS_C2B.final.toutLeMonde.types;
+  const t = T[tlm % T.length];
+  tlm++;
+  nToutLeMonde++;
+  tlmTypes |= 1 << t;
+  return t;
+}
+
+/** Ligne d'annonce du laser qui suit (rectangle par-dessus les robots, qui s'élargit jusqu'au rayon et clignote). */
+function laserLigneC2b(k, nq) {
+  if (zKind[k] !== Z_LASER_A || nq >= QUAD_CAP) return nq;
+  const L = BOSS_C2B.final.laser;
+  const W = BOSS.attacks.sweep;
+  const Zc = BOSS.zone;
+  const u = 1 - zT[k] / zD[k];
+  const pulse = CF.reduits ? u : 0.5 - 0.5 * Math.cos(u * u * Zc.blinks * TWO_PI);
+  const a = zRot[k];
+  const sn = Math.sin(a);
+  const cs = Math.cos(a);
+  const wq = L.ligne + (L.largeur - L.ligne) * u;
+  const lq = zLen[k] - BODY_R;
+  const g = W.startGain * (0.65 + 0.35 * pulse);
+  const qm = quadMesh.instanceMatrix.array;
+  const qc = quadMesh.instanceColor.array;
+  const o = nq * 16;
+  qm[o] = cs * wq;
+  qm[o + 1] = 0;
+  qm[o + 2] = -sn * wq;
+  qm[o + 3] = 0;
+  qm[o + 4] = 0;
+  qm[o + 5] = 1;
+  qm[o + 6] = 0;
+  qm[o + 7] = 0;
+  qm[o + 8] = sn * lq;
+  qm[o + 9] = 0;
+  qm[o + 10] = cs * lq;
+  qm[o + 11] = 0;
+  qm[o + 12] = zX[k] + sn * BODY_R + CONTOUR_D[0];
+  qm[o + 13] = CONTOUR_Y;
+  qm[o + 14] = zZ[k] + cs * BODY_R + CONTOUR_D[1];
+  qm[o + 15] = 1;
+  const q = nq * 3;
+  qc[q] = g;
+  qc[q + 1] = g;
+  qc[q + 2] = g;
+  return nq + 1;
+}
+
+/** Le rayon du laser qui suit : de la visière au sol devant lui, puis au ras du sol (même dessin que le balayage). */
+function laserRayonC2b(k, nl) {
+  if (nl + 3 > LASER_CAP) return nl;
+  const L = BOSS_C2B.final.laser;
+  const W = BOSS.attacks.sweep;
+  const a = zRot[k];
+  const sn = Math.sin(a);
+  const cs = Math.cos(a);
+  const ox = zX[k];
+  const oz = zZ[k];
+  const flick = W.beamGain * (0.85 + 0.15 * Math.sin(T[T_CLOCK] * 90));
+  const sx = ox + sn * BODY_R;
+  const sz = oz + cs * BODY_R;
+  if (bossCorps.pret()) {
+    SEG[0] = bossCorps.visiere[0];
+    SEG[1] = bossCorps.visiere[1];
+    SEG[2] = bossCorps.visiere[2];
+  } else {
+    SEG[0] = ox;
+    SEG[1] = BOSS.height * 0.86;
+    SEG[2] = oz;
+  }
+  SEG[3] = sx;
+  SEG[4] = W.beamHeight;
+  SEG[5] = sz;
+  SEG[6] = W.beamThickness;
+  SEG[7] = flick;
+  SEG[8] = W.beamThickness;
+  writeSegment(nl++);
+  SEG[0] = sx;
+  SEG[1] = W.beamHeight;
+  SEG[2] = sz;
+  SEG[3] = ox + sn * zLen[k];
+  SEG[4] = W.beamHeight;
+  SEG[5] = oz + cs * zLen[k];
+  SEG[6] = L.largeur;
+  SEG[7] = flick;
+  SEG[8] = W.beamThickness;
+  writeSegment(nl++);
+  SEG[6] = L.largeur * W.coreWidth;
+  SEG[7] = W.coreGain;
+  writeSegment(nl++);
+  return nl;
+}
+
+/** Colonnes des piliers pendant leurs `chute` dernières secondes : un trait lumineux qui descend sur le cercle. */
+function colonnesC2b(nl) {
+  const Pl = BOSS_C2B.final.piliers;
+  const W = BOSS.attacks.sweep;
+  for (let k = 0; k < zCount && nl < LASER_CAP; k++) {
+    if (zKind[k] !== Z_PILIER || zT[k] > Pl.chute) continue;
+    const bas = Pl.hauteur * (Pl.chute > 0 ? zT[k] / Pl.chute : 0);
+    SEG[0] = zX[k];
+    SEG[1] = bas + Pl.hauteur * 0.5;
+    SEG[2] = zZ[k];
+    SEG[3] = zX[k];
+    SEG[4] = bas;
+    SEG[5] = zZ[k];
+    SEG[6] = Pl.largeur;
+    SEG[7] = W.beamGain;
+    SEG[8] = Pl.largeur;
+    writeSegment(nl++);
+  }
+  return nl;
+}
+
+/** Le boss suivi est-il le boss final ? (nom de la barre, ui.js) */
+export function estFinal() {
+  return finalB;
+}
+
+/** Seuil de la phase 2 du boss suivi, en centièmes des PV : lu par l'interface (repère de la barre). */
+export function getPhase2Percent() {
+  return Math.round(C2B[C_P2AT] * 100);
+}
+
+function inspectC2b() {
+  return {
+    final: finalB,
+    rang5: rang5B,
+    phase2At: C2B[C_P2AT],
+    piliersAVenir: pilAVenir,
+    piliersVivants: pilVivants,
+    fissure: fissVivants,
+    sol: solVivants,
+    parPhase: [1, 2, 3].map((p) => ATTACK_KEYS.filter((key, a) => a > 0 && allowed[a * 4 + p] === 1)),
+    toutLeMondeTypes: tlmTypes,
+    counts: { fissures: nFissures, salvesPiliers: nSalvesPiliers, piliersPoses: nPiliersPoses, piliersTombes: nPiliersTombes, lasers: nLasers, laserHits: nLaserHits, sols: nSols, solHits: nSolHits, toutLeMonde: nToutLeMonde },
+  };
+}
+//#endregion e6:C2b
+
+//#region e6:BOSS
+// =====================================================================================================================
+// § E6.BOSS — boss final « LE MARIONNETTISTE » (vague 30, BOSS_MARIO actif). Il remplace, pour ce boss seulement, la marche,
+// les attaques et le corps d'OVERCLOCK : il FLOTTE (pieds à BOSS_MARIO.vol.hauteur m, balancé au bout de 4 câbles qui montent
+// hors de l'écran), garde ses distances, tient des robots du jeu au bout de fils rouges (PANTINS : EFLAG.PANTIN, placés ici
+// à chaque image) et attaque avec ses 6 bras. Gardés de C2b : les 3 phases (seuils BOSS_C2B.final.seuils, enterPhase), les
+// zones du pool commun (annonces au sol dessinées par sync), la mort et la Purge. Entrée en scène à lui (A_MARIO).
+// Aucune allocation par image : flottants dans MB / PU* (tableaux typés), compteurs entiers, rubans de fils.js écrits en
+// place. Lien zone → bras / pantin : zLen (cercles) ou zTic (lignes) portent l'index (les zones de ce boss n'ont ni
+// longueur de couloir ni tics).
+// =====================================================================================================================
+const A_MARIO = 4; // arrivée : entrée en scène du Marionnettiste (descente suspendue)
+const ATK_ATTACHER = 10;
+const ATK_EVENTAIL = 11;
+const ATK_BALAYAGE = 12;
+const ATK_LANCER = 13;
+const ATK_ATTRAPE = 14;
+const ATK_RAPPEL = 15;
+const ATK_M_CLES = ['attacher', 'eventail', 'balayage', 'lancer', 'attrape', 'rappel']; // index = ATK_* − ATK_ATTACHER
+const Z_ACCROCHE = 14; // point où un fil descend accrocher un robot (zLen = main)
+const Z_BRAS = 15; // cercle d'un bras qui frappe (zLen = bras)
+const Z_FILB_A = 16; // fil qui balaie, annonce (zRot = angle de départ, zLen = portée)
+const Z_FILB = 17; // fil qui balaie, en cours
+const Z_LANCER = 18; // cercle où un pantin lancé va tomber (zLen = place du pantin)
+const Z_MAIN = 19; // cercle d'une main qui attrape (zLen = bras)
+const Z_RAPPEL_A = 20; // ligne d'un pantin tiré vers lui, annonce (zTic = place du pantin)
+const Z_RAPPEL = 21; // pantin tiré, en cours (zTic = place ; zV = 0 une fois le héros touché)
+const MZ_NOMS = ['accroche', 'bras', 'filAnnonce', 'fil', 'lancer', 'main', 'rappelAnnonce', 'rappel'];
+// MB : flottants du Marionnettiste
+const MB_HOVER = 0; // hauteur des pieds (m), suit vol.hauteur[phase]
+const MB_ENT = 1; // s écoulées dans l'entrée
+const MB_ENT_Y = 2; // hauteur des pieds pendant l'entrée
+const MB_FILB_DIR = 3; // sens du balayage (+1 / −1)
+const MB_FILB_TOUCHE = 4; // 1 : le balayage en cours a touché le héros
+const MB_ATT_T = 5; // s avant la prochaine main de la série
+const MB_PX = 6; // position du héros à l'image d'avant (coupe des fils)
+const MB_PZ = 7;
+const MB_CUT_OK = 8; // 1 : MB_PX / MB_PZ valides
+const MB_ENT_TOTAL = 9;
+const MB_LANCER_MIN = 10; // plus courte annonce vue à l'impact, par attaque (6 cases : ATK_M_CLES)
+const MB_VIE = 16; // s depuis son arrivée dans l'arène (escalade)
+const MB_EKD = 17; // escalade : × dégâts
+const MB_EKR = 18; // escalade : ÷ recharges et pauses
+const MB_EKV = 19; // escalade : × vitesse de vol
+// pendule (Femz 29/11 : « il fait trop statique ») : il pend de ses câbles — tangage et roulis amortis autour du point
+// d'attache, poussés par ses accélérations, les coups reçus et les passages de phase ; jambes en balancier retardé
+const MB_TG = 20; // tangage (rad)
+const MB_TGV = 21;
+const MB_RL = 22; // roulis (rad)
+const MB_RLV = 23;
+const MB_JB = 24; // cuisses (rad)
+const MB_JBV = 25;
+const MB_JL = 26; // écart latéral des jambes (rad)
+const MB_JLV = 27;
+const MB_SPASME = 28; // 1 → 0 : spasme des bras au passage de phase
+const MB_HPP = 29; // PV à l'image d'avant (recul aux coups)
+const MB_VXP = 30; // vitesse à l'image d'avant (accélération)
+const MB_VZP = 31;
+const MB = new Float64Array(32);
+const SOLEIL = new Float64Array(2); // décalage au sol par m de hauteur (ombres des fils et des câbles)
+let ekPlus = 0; // escalade : cercles, mains et pantins en plus
+/**
+ * Crochet « boss final apparu » (§ E6.BOSS) : fonctions appelées UNE fois, au début de l'entrée du Marionnettiste, avec la
+ * vague. main.js y inscrit la victoire (la partie est gagnée à son apparition) ; les futurs paliers de difficulté (façon
+ * Tourments) y débloqueront le palier suivant. Inscription hors combat (init), appel une fois par partie : aucune allocation.
+ */
+export const surBossFinalApparu = [];
+let nApparitions = 0;
+// bras : cible (x, y, z), poids, et décroissance — écrits par les attaques, lus par la pose (marionnettiste-corps)
+const BRAS_T = new Float64Array(6 * 5); // par bras : cible x, y, z, poids, pli du coude (0 tendu … 1 plié)
+// pantins
+const PCAP = 8;
+const pUid = new Uint32Array(PCAP);
+const pIdx = new Int32Array(PCAP);
+const pMain = new Int8Array(PCAP); // main qui tient le fil (0-5)
+const pEtat = new Uint8Array(PCAP); // 0 libre, 1 ronde, 2 lancé, 3 tiré
+const pAng = new Float64Array(PCAP); // place sur la ronde (rad, relative)
+const pT = new Float64Array(PCAP); // s dans l'état (lancé, tiré)
+const pX0 = new Float64Array(PCAP);
+const pZ0 = new Float64Array(PCAP);
+const pX1 = new Float64Array(PCAP);
+const pZ1 = new Float64Array(PCAP);
+const pD = new Float64Array(PCAP); // durée de l'état
+let nPup = 0; // places occupées (pantins tenus)
+let mario = false; // le boss suivi est le Marionnettiste
+let marioEntree = false; // l'arrivée en cours est la sienne
+let attAVenir = 0; // mains de la série « attrape » encore à poser
+let attBras = 0; // prochain bras de la série
+let typeSuivant = 0; // prochain type de pantin
+let cotePrec = 0; // côté de l'éventail précédent (alterne)
+let modeleFinal = false; // assets/modeles/boss-final.glb posé
+let matFinal = null; // matériau peint du corps
+let lotFils = null; // rubans additifs (fils rouges)
+let lotCables = null; // rubans opaques (câbles)
+let lotOmbres = null; // rubans d'ombre au sol (fils et câbles)
+let nOmb = 0;
+let ombreMesh = null; // ombre au sol sous lui
+let entreeVue = 0; // images où l'entrée a été dessinée (tests)
+// compteurs (tests, inspect)
+let mAttaches = 0;
+let mCoupes = 0;
+let mDetruits = 0;
+let mLances = 0;
+let mEventails = 0;
+let mBalayages = 0;
+let mAttrapes = 0;
+let mRappels = 0;
+let mImpacts = 0;
+let mTouches = 0;
+let mPasses = 0; // entrées abrégées (Passer)
+let mMorts = 0; // Marionnettistes détruits dans la partie (purge.js : l'exploit)
+const MP = mCorps.MP;
+
+/** Construit les rubans et l'ombre (boss.init, une fois). */
+function initMario() {
+  const Fi = BOSS_MARIO.fils;
+  lotFils = creerLot(ctx.scene, Fi.cap, { additif: true, couleur: Fi.couleur, nom: 'boss-fils', ordre: RENDER.decals.telegraph.order + 2 });
+  lotCables = creerLot(ctx.scene, 4 * BOSS_MARIO.cables.segments, { additif: false, couleur: BOSS_MARIO.cables.couleur, nom: 'boss-cables' });
+  // ombres des fils et des câbles (Femz, 29/11) : rubans sombres au sol, projetés le long du soleil peint
+  lotOmbres = creerLot(ctx.scene, Fi.cap + 4 * BOSS_MARIO.cables.segments, { additif: false, ombre: true, couleur: 0x000000, nom: 'boss-fils-ombres', ordre: RENDER.decals.telegraph.order - 0.6 });
+  const sd = WORLD.light.sunDir;
+  SOLEIL[0] = sd[1] > 0.05 ? sd[0] / sd[1] : 0;
+  SOLEIL[1] = sd[1] > 0.05 ? sd[2] / sd[1] : 0;
+  const O = BOSS_MARIO.ombre;
+  const g = new THREE.CircleGeometry(1, 40);
+  g.rotateX(-Math.PI / 2);
+  const m = new THREE.ShaderMaterial({
+    uniforms: { uOp: { value: O.opacite }, uAn: { value: O.anneau }, uAnG: { value: O.anneauGain }, uRouge: { value: new THREE.Color(BOSS.telegraphColor) } },
+    vertexShader: 'varying vec2 vP; void main() { vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }',
+    fragmentShader:
+      'uniform float uOp; uniform float uAn; uniform float uAnG; uniform vec3 uRouge; varying vec2 vP;' +
+      'void main() { float d = length( vP ); float o = uOp * ( 1.0 - smoothstep( 0.35, 1.0, d ) );' +
+      ' float r = uAnG * smoothstep( 1.0 - uAn, 1.0 - uAn * 0.4, d ) * ( 1.0 - smoothstep( 0.96, 1.0, d ) );' +
+      ' gl_FragColor = vec4( uRouge * r, max( o, r * 0.8 ) ); }',
+    transparent: true,
+    depthWrite: false,
+  });
+  ombreMesh = new THREE.Mesh(g, m);
+  ombreMesh.name = 'boss-ombre';
+  ombreMesh.renderOrder = RENDER.decals.telegraph.order - 0.5;
+  ombreMesh.visible = false;
+  ombreMesh.matrixAutoUpdate = false;
+  ctx.scene.add(ombreMesh);
+}
+
+/**
+ * Modèle du Marionnettiste arrivé (main.poserModeles) : corps en pièces, matériau peint du boss (mêmes uniformes : flash,
+ * lueur, fenêtre autour du héros) à l'atlas du modèle.
+ */
+export function setModeleFinal(d) {
+  if (!d || modeleFinal) return;
+  const type = ENEMIES.types[ENEMY.BOSS];
+  matFinal = render.createLitMaterial({ glowColor: type.glowColor, profil: 'boss' });
+  addReveal(matFinal);
+  appliquerTexturesModele(matFinal, d.textures);
+  mCorps.init({ scene: ctx.scene, materiau: matFinal, donnees: d });
+  modeleFinal = true;
+}
+
+/** applyRank : règles du Marionnettiste (une fois par boss). */
+function rangMario() {
+  mario = finalB && BOSS_MARIO.actif && modeleFinal; // modèle absent : le boss final de C2b
+  if (!mario) return;
+  const A = BOSS_MARIO.attaques;
+  for (let a = 1; a < NATK; a++) for (let p = 1; p <= 3; p++) allowed[a * 4 + p] = 0;
+  for (let k = 0; k < ATK_M_CLES.length; k++) {
+    const R = A[ATK_M_CLES[k]].recharge;
+    for (let p = 1; p <= 3; p++) allowed[(ATK_ATTACHER + k) * 4 + p] = R[p - 1] > 0 ? 1 : 0;
+  }
+  MUT[BMUT.DRONES] = BOSS_MARIO.drones;
+  droneCount = BOSS_MARIO.drones;
+  beams = 0;
+}
+
+/** Oubli de tout (reset, prise en charge) ; les pantins encore en vie redeviennent des robots ordinaires. */
+function resetMario() {
+  for (let s = 0; s < PCAP; s++) {
+    if (pEtat[s] === 0) continue;
+    const i = idxPantin(s);
+    if (i >= 0) {
+      E.flags[i] &= ~EFLAG.PANTIN;
+      E.leve[i] = 0;
+    }
+    pEtat[s] = 0;
+  }
+  nPup = 0;
+  attAVenir = 0;
+  BRAS_T.fill(0);
+  MB[MB_CUT_OK] = 0;
+  MB[MB_FILB_TOUCHE] = 0;
+}
+
+/** Index dans E du pantin de la place s (−1 s'il n'existe plus). */
+function idxPantin(s) {
+  let i = pIdx[s];
+  if (i >= 0 && i < E.count && E.alive[i] === 1 && E.uid[i] === pUid[s]) return i;
+  i = -1;
+  for (let j = 0; j < E.count; j++) {
+    if (E.alive[j] === 1 && E.uid[j] === pUid[s]) {
+      i = j;
+      break;
+    }
+  }
+  pIdx[s] = i;
+  return i;
+}
+
+function mainLibre() {
+  let pris = 0;
+  for (let s = 0; s < PCAP; s++) if (pEtat[s] !== 0) pris |= 1 << pMain[s];
+  for (let z = 0; z < zCount; z++) if (zKind[z] === Z_ACCROCHE) pris |= 1 << (zLen[z] | 0);
+  // l'ordre favorise les bras du bas (fils plus courts, mieux visibles)
+  const ordre = [2, 5, 1, 4, 0, 3];
+  for (let k = 0; k < 6; k++) if ((pris & (1 << ordre[k])) === 0) return ordre[k];
+  return -1;
+}
+
+// ----- entrée en scène -----------------------------------------------------------------------------------------------
+/** boss.spawn : l'arrivée du Marionnettiste (vague 30). La marque d'arrivée est son ombre, qui grandit pendant la descente. */
+function spawnMario() {
+  const N = BOSS_MARIO.entree;
+  marioEntree = true;
+  arrival = A_MARIO;
+  T[T_ARR] = 0;
+  MB[MB_ENT] = 0;
+  MB[MB_ENT_TOTAL] = N.alarme + N.descente + N.tension;
+  MB[MB_HOVER] = BOSS_MARIO.vol.hauteur[0];
+  MB[MB_ENT_Y] = MB[MB_HOVER] + N.depart;
+  BRAS_T.fill(0);
+  for (let q = MB_TG; q <= MB_VZP; q++) MB[q] = 0;
+  nArrivals++;
+  nApparitions++;
+  audio.play(SFX.BOSS_ALARM);
+  for (let k = 0; k < surBossFinalApparu.length; k++) surBossFinalApparu[k](arrWave);
+}
+
+/** Un pas de l'entrée : alarme, descente amortie, fils qui se tendent ; « Passer » l'abrège. Puis le boss entre dans E. */
+function entreeMario(dt) {
+  const N = BOSS_MARIO.entree;
+  const total = MB[MB_ENT_TOTAL];
+  if (MB[MB_ENT] < total && ctx.input && (ctx.input.pressed(ACTION.SKIP) || ctx.input.pressed(ACTION.CONFIRM))) {
+    MB[MB_ENT] = total;
+    mPasses++;
+  }
+  const avant = MB[MB_ENT];
+  MB[MB_ENT] += dt;
+  const t = MB[MB_ENT];
+  const tD = N.alarme;
+  const tT = N.alarme + N.descente;
+  if (t < tD) MB[MB_ENT_Y] = MB[MB_HOVER] + N.depart;
+  else if (t < tT) {
+    const u = (t - tD) / N.descente;
+    const e = 1 - (1 - u) * (1 - u) * (1 - u);
+    MB[MB_ENT_Y] = MB[MB_HOVER] + N.depart * (1 - e);
+  } else MB[MB_ENT_Y] = MB[MB_HOVER];
+  if (avant < tT && t >= tT) {
+    camera.addTrauma(N.trauma, TRAUMA.BOSS); // les câbles se raidissent
+    audio.play(SFX.BOSS_PHASE);
+  }
+  // bras : pendant la tension, les mains se lèvent (les fils descendent au sol)
+  const ten = t > tT ? (t - tT) / N.tension : 0;
+  for (let k = 0; k < 6; k++) {
+    const o = k * 5;
+    const a = T[T_ROT] + (k < 3 ? 1 : -1) * (0.9 + (k % 3) * 0.45);
+    BRAS_T[o] = T[T_AX] + Math.sin(a) * 9;
+    BRAS_T[o + 1] = MB[MB_HOVER] + 14;
+    BRAS_T[o + 2] = T[T_AZ] + Math.cos(a) * 9;
+    BRAS_T[o + 3] = ten > 1 ? 1 : ten;
+    BRAS_T[o + 4] = 0.6;
+  }
+  // pendule : la descente freine (il se balance), les câbles se raidissent (secousse)
+  pendule(dt, 0, 0);
+  if (avant < tT && t >= tT) {
+    MB[MB_TGV] += 0.9;
+    MB[MB_JBV] -= 1.2;
+  }
+  if (t < total) return;
+  // fin de l'entrée : dans E, comme l'arrivée des autres boss
+  const i = enemies.spawn(ENEMY.BOSS, T[T_AX], T[T_AZ], bossPvC2(arrWave, run.level) * BOSS_MARIO.pvMul, bossDegatsC2(arrWave));
+  if (i < 0) return; // E plein : nouvel essai à l'image suivante
+  arrival = A_NONE;
+  marioEntree = false;
+  E.rot[i] = T[T_ROT];
+  adopt(i, arrWave);
+  nLandings++;
+}
+
+// ----- simulation ----------------------------------------------------------------------------------------------------
+/** adopt : il est pris en charge en vol, à sa hauteur, première attaque après BOSS_MARIO.premiereAttaque s. */
+function adoptMario(i) {
+  resetMario();
+  E.radius[i] = BOSS_MARIO.rayon; // emprise de sa taille (cible des armes, robots repoussés de son ombre)
+  MB[MB_VIE] = 0;
+  MB[MB_HPP] = E.hp[i];
+  MB[MB_VXP] = 0;
+  MB[MB_VZP] = 0;
+  MB[MB_EKD] = 1;
+  MB[MB_EKR] = 1;
+  MB[MB_EKV] = 1;
+  ekPlus = 0;
+  MB[MB_HOVER] = BOSS_MARIO.vol.hauteur[0];
+  E.cd[i] = BOSS_MARIO.premiereAttaque;
+  E.state[i] = S_CHASE;
+}
+
+/** enterPhase : attaques en cours abandonnées (les pantins en vol retournent à la ronde) ; l'attaque neuve part vite. */
+function phaseMario(to) {
+  if (!mario) return;
+  MB[MB_SPASME] = 1; // spasme des bras, secousse du pendule
+  MB[MB_TGV] -= BOSS_MARIO.anim.phaseCoup;
+  MB[MB_RLV] += BOSS_MARIO.anim.phaseCoup * 0.6;
+  for (let s = 0; s < PCAP; s++) if (pEtat[s] === 2 || pEtat[s] === 3) pEtat[s] = 1;
+  attAVenir = 0;
+  const n = BOSS_MARIO.nouvelleApres;
+  if (to === 2) {
+    atkCd[ATK_BALAYAGE] = n;
+    atkCd[ATK_LANCER] = n + 2;
+  } else if (to === 3) {
+    atkCd[ATK_ATTRAPE] = n;
+    atkCd[ATK_RAPPEL] = n + 3;
+  }
+}
+
+/** clearHazards : rien en cours ; les pantins restent tenus (en ronde). */
+function clearMario() {
+  for (let s = 0; s < PCAP; s++) if (pEtat[s] === 2 || pEtat[s] === 3) pEtat[s] = 1;
+  attAVenir = 0;
+  MB[MB_FILB_TOUCHE] = 0;
+}
+
+function finAtkMario(i) {
+  curAttack = ATK_NONE;
+  if (i >= 0) {
+    E.cd[i] = BOSS_MARIO.pause[phase - 1] / MB[MB_EKR];
+    if (E.state[i] === S_CAST) E.state[i] = S_CHASE;
+  }
+}
+
+function okMario(a) {
+  return allowed[a * 4 + phase] === 1 && atkCd[a] <= 0;
+}
+
+function rechargeMario(a) {
+  atkCd[a] = BOSS_MARIO.attaques[ATK_M_CLES[a - ATK_ATTACHER]].recharge[phase - 1] / MB[MB_EKR];
+}
+
+/** IA du Marionnettiste (à la place de updateBoss) : phases, vol, choix des attaques, pantins, fils coupés. */
+function updateMario(i, dt) {
+  const V = BOSS_MARIO.vol;
+  for (let k = 1; k < NATK; k++) {
+    if (atkCd[k] > 0) {
+      const c = atkCd[k] - dt;
+      atkCd[k] = c > 0 ? c : 0;
+    }
+  }
+  // escalade (aucun plafond) : phases aussi par le temps, puis dégâts, cadence, vitesse, nombre
+  const Es = BOSS_MARIO.escalade;
+  MB[MB_VIE] += dt;
+  const mn = MB[MB_VIE] / 60;
+  MB[MB_EKD] = 1 + Es.degatsParMinute * mn;
+  MB[MB_EKR] = 1 + Es.cadenceParMinute * mn;
+  MB[MB_EKV] = 1 + Es.vitesseParMinute * mn;
+  ekPlus = Math.floor(MB[MB_VIE] / Es.plusTous) | 0;
+  const en = MUT[BMUT.ENRAGE_AT];
+  if (phase < 3 && ((en > 0 && E.hp[i] <= en * E.maxHp[i]) || MB[MB_VIE] >= Es.phasesTemps[1])) enterPhase(i, 3);
+  else if (phase === 1 && (E.hp[i] <= C2B[C_P2AT] * E.maxHp[i] || MB[MB_VIE] >= Es.phasesTemps[0])) enterPhase(i, 2);
+  // hauteur de vol : la phase 3 le fait descendre
+  const hv = V.hauteur[phase - 1];
+  const dh = hv - MB[MB_HOVER];
+  const pas = V.descente * dt;
+  MB[MB_HOVER] += dh > pas ? pas : dh < -pas ? -pas : dh;
+  if (attAVenir > 0) attrapeStep(i, dt);
+
+  const x = E.x[i];
+  const z = E.z[i];
+  const dx = P.x - x;
+  const dz = P.z - z;
+  const d = Math.sqrt(dx * dx + dz * dz);
+  const lim = WORLD.half - BOSS.radius;
+
+  // choix d'une attaque
+  if (E.state[i] === S_CHASE && curAttack === ATK_NONE && E.cd[i] <= 0 && P.alive) {
+    const O = BOSS_MARIO.ordre;
+    for (let k = 0; k < O.length; k++) {
+      const a = ATK_ATTACHER + ATK_M_CLES.indexOf(O[k]);
+      if (!okMario(a)) continue;
+      if (startMario(i, a, d)) break;
+    }
+  }
+
+  // déplacement : il garde sa distance au héros (sauf pendant un tir), tourné vers lui
+  let nx = x;
+  let nz = z;
+  let rot = E.rot[i];
+  if (E.state[i] === S_STUN) {
+    const stun = BOSS.phaseChange.stunSeconds;
+    const u = stun > 0 ? 1 - E.timer[i] / stun : 1;
+    if (flashDue && u >= BOSS.phaseChange.igniteAt) {
+      flashDue = false;
+      ignited = true;
+      T[T_FLASH] = 1;
+    }
+    if (E.timer[i] <= 0) {
+      flashDue = false;
+      ignited = true;
+      E.state[i] = S_CHASE;
+      E.cd[i] = BOSS.phaseChange.resumeDelay;
+    }
+  } else if (E.state[i] !== S_CAST && d > 0.05) {
+    // place voulue : à `distance` m du héros, sur le côté de l'écran où il est (axe gauche-droite de la caméra)
+    const v = V.vitesse[phase - 1] * MB[MB_EKV] * E.slow[i];
+    let ux = -dx / d;
+    let uz = -dz / d;
+    const lat = ux * view.rightX + uz * view.rightZ;
+    const sg = lat >= 0 ? 1 : -1;
+    ux += sg * V.cote * view.rightX;
+    uz += sg * V.cote * view.rightZ;
+    const ul = Math.sqrt(ux * ux + uz * uz);
+    const tx = P.x + (ux / ul) * V.distance[phase - 1];
+    const tz = P.z + (uz / ul) * V.distance[phase - 1];
+    const ex = tx - x;
+    const ez = tz - z;
+    const el = Math.sqrt(ex * ex + ez * ez);
+    let step = v * dt;
+    if (step > el) step = el;
+    if (el > 1e-4) {
+      nx = x + (ex / el) * step;
+      nz = z + (ez / el) * step;
+    }
+  } else if (E.state[i] === S_CAST && E.timer[i] <= 0 && curAttack === ATK_NONE) E.state[i] = S_CHASE;
+  if (d > 0.05) {
+    let diff = Math.atan2(dx, dz) - rot;
+    diff -= Math.round(diff / TWO_PI) * TWO_PI;
+    const mx = V.virage * dt;
+    rot += diff > mx ? mx : diff < -mx ? -mx : diff;
+  }
+  nx = nx > lim ? lim : nx < -lim ? -lim : nx;
+  nz = nz > lim ? lim : nz < -lim ? -lim : nz;
+  E.x[i] = nx;
+  E.z[i] = nz;
+  E.vx[i] = (nx - x) / dt;
+  E.vz[i] = (nz - z) / dt;
+  E.rot[i] = rot;
+  E.glow[i] += ((ignited ? (phase === 3 ? BOSS.enrage.glow : BOSS.phase2.glow) : 0) - E.glow[i]) * (1 - Math.exp(-BOSS.anim.glowRate * dt));
+  T[T_ROT] = rot;
+  // bras : les poids des gestes finis retombent
+  for (let k = 0; k < 6; k++) {
+    const o = k * 5 + 3;
+    if (BRAS_T[o] > 0 && !brasOccupe(k)) BRAS_T[o] = BRAS_T[o] > dt * 2.5 ? BRAS_T[o] - dt * 2.5 : 0;
+  }
+  // pendule : accélération (repère du boss), recul aux coups reçus
+  const ax = (E.vx[i] - MB[MB_VXP]) / dt;
+  const az = (E.vz[i] - MB[MB_VZP]) / dt;
+  MB[MB_VXP] = E.vx[i];
+  MB[MB_VZP] = E.vz[i];
+  const sr = Math.sin(rot);
+  const cr = Math.cos(rot);
+  const perte = MB[MB_HPP] > 0 ? MB[MB_HPP] - E.hp[i] : 0;
+  MB[MB_HPP] = E.hp[i];
+  if (perte > 0) {
+    const im = (perte / E.maxHp[i]) * BOSS_MARIO.anim.recul;
+    MB[MB_TGV] -= im > BOSS_MARIO.anim.reculMax ? BOSS_MARIO.anim.reculMax : im;
+  }
+  pendule(dt, ax * sr + az * cr, ax * cr - az * sr);
+  pantinsStep(i, dt);
+  coupeFils(i);
+}
+
+/** Le bras k sert-il une attaque en cours ? (zone qui le nomme, ou pantin lancé / tiré qu'il tient) */
+function brasOccupe(k) {
+  for (let z = 0; z < zCount; z++) {
+    const kd = zKind[z];
+    if ((kd === Z_BRAS || kd === Z_MAIN || kd === Z_ACCROCHE) && (zLen[z] | 0) === k) return true;
+    if ((kd === Z_FILB_A || kd === Z_FILB) && (k === 2 || k === 5)) return true;
+  }
+  for (let s = 0; s < PCAP; s++) if ((pEtat[s] === 2 || pEtat[s] === 3) && pMain[s] === k) return true;
+  return false;
+}
+
+/**
+ * Pendule (temps de jeu, sans à-coups) : tangage et roulis ressorts amortis vers une cible tirée de l'accélération (avant,
+ * latérale) ; jambes en balancier qui suivent le corps avec retard ; spasme qui s'éteint.
+ */
+function pendule(dt, af, al) {
+  const A = BOSS_MARIO.anim;
+  const h = dt > 0.05 ? 0.05 : dt;
+  MB[MB_TGV] += (A.raideur * (af * A.inertie - MB[MB_TG]) - A.amorti * MB[MB_TGV]) * h;
+  MB[MB_TG] += MB[MB_TGV] * h;
+  MB[MB_RLV] += (A.raideur * (-al * A.inertie - MB[MB_RL]) - A.amorti * MB[MB_RLV]) * h;
+  MB[MB_RL] += MB[MB_RLV] * h;
+  MB[MB_JBV] += (A.raideurJambes * (-MB[MB_TG] * A.jambes - MB[MB_JB]) - A.amortiJambes * MB[MB_JBV]) * h;
+  MB[MB_JB] += MB[MB_JBV] * h;
+  MB[MB_JLV] += (A.raideurJambes * (-MB[MB_RL] * A.jambes - MB[MB_JL]) - A.amortiJambes * MB[MB_JLV]) * h;
+  MB[MB_JL] += MB[MB_JLV] * h;
+  const lim = A.angleMax;
+  if (MB[MB_TG] > lim) MB[MB_TG] = lim;
+  else if (MB[MB_TG] < -lim) MB[MB_TG] = -lim;
+  if (MB[MB_RL] > lim) MB[MB_RL] = lim;
+  else if (MB[MB_RL] < -lim) MB[MB_RL] = -lim;
+  MB[MB_SPASME] = MB[MB_SPASME] > h * A.spasmeBaisse ? MB[MB_SPASME] - h * A.spasmeBaisse : 0;
+}
+
+/** Pli du coude du bras k (0 tendu … 1 plié) pour une zone qui frappe : ARMÉ pendant l'annonce, DÉTENTE juste avant l'impact. */
+function plier(k, u) {
+  const d = BOSS_MARIO.anim.detente;
+  BRAS_T[k * 5 + 4] = u < 1 - d ? 0.35 + 0.65 * (u / (1 - d)) : (1 - u) / d;
+}
+
+function viser(k, x, y, z, w) {
+  const o = k * 5;
+  BRAS_T[o] = x;
+  BRAS_T[o + 1] = y;
+  BRAS_T[o + 2] = z;
+  if (w > BRAS_T[o + 3]) BRAS_T[o + 3] = w;
+}
+
+/** Lance l'attaque a si ses conditions tiennent ; vrai si lancée. */
+function startMario(i, a, d) {
+  const A = BOSS_MARIO.attaques;
+  const lim = WORLD.half - 1;
+  if (a === ATK_ATTACHER) {
+    const Pa = BOSS_MARIO.pantins;
+    let libres = Pa.max[phase - 1] + ekPlus - nPup;
+    for (let z = 0; z < zCount; z++) if (zKind[z] === Z_ACCROCHE) libres--;
+    let n = A.attacher.nombre < libres ? A.attacher.nombre : libres;
+    if (n <= 0 || E.aliveCount >= WAVES.maxAlive) return false;
+    const a0 = rand() * TWO_PI;
+    let made = 0;
+    for (let k = 0; k < n; k++) {
+      const h = mainLibre();
+      if (h < 0) break;
+      const ang = a0 + (k / n) * TWO_PI;
+      let x = E.x[i] + Math.sin(ang) * Pa.ronde.rayon;
+      let z = E.z[i] + Math.cos(ang) * Pa.ronde.rayon;
+      x = x > lim ? lim : x < -lim ? -lim : x;
+      z = z > lim ? lim : z < -lim ? -lim : z;
+      const zk = addZone(Z_ACCROCHE, x, z, A.attacher.rayon, A.attacher.annonce, 0);
+      if (zk < 0) break;
+      zLen[zk] = h;
+      zRot[zk] = ang - T[T_CLOCK] * Pa.ronde.vitesse; // place relative sur la ronde
+      made++;
+    }
+    if (made === 0) return false;
+    curAttack = ATK_ATTACHER;
+    rechargeMario(a);
+    E.state[i] = S_CAST;
+    E.timer[i] = A.attacher.annonce;
+    audio.play(SFX.BOSS_ANNONCE_INVOCATION);
+    return true;
+  }
+  if (a === ATK_EVENTAIL) {
+    const Ev = A.eventail;
+    if (d > Ev.distMax * MB[MB_EKV] || d < 1e-3) return false;
+    // côté du héros (repère du boss : x = sa gauche) ; à égalité, il alterne
+    const lat = (P.x - E.x[i]) * Math.cos(E.rot[i]) - (P.z - E.z[i]) * Math.sin(E.rot[i]);
+    const cote = lat > 0.5 ? 0 : lat < -0.5 ? 1 : 1 - cotePrec;
+    cotePrec = cote;
+    const th = Math.atan2(P.x - E.x[i], P.z - E.z[i]);
+    // escalade : la portée grandit avec le temps — au-delà, les cercles tombent SUR le héros (fuir loin ne suffit plus)
+    const portee = Ev.distance * MB[MB_EKV];
+    let dist = d < portee ? d : portee;
+    if (dist < BODY_R + Ev.rayon) dist = BODY_R + Ev.rayon;
+    const ann = Ev.annonce[phase - 1];
+    const dmg = Ev.degats * E.mul[i] * MB[MB_EKD];
+    const nc = Ev.cercles + ekPlus;
+    let made = 0;
+    for (let k = 0; k < nc; k++) {
+      const off = (k - (nc - 1) * 0.5) * Ev.ecartDeg * RAD;
+      let x = E.x[i] + Math.sin(th + off) * dist;
+      let z = E.z[i] + Math.cos(th + off) * dist;
+      x = x > lim ? lim : x < -lim ? -lim : x;
+      z = z > lim ? lim : z < -lim ? -lim : z;
+      const zk = addZone(Z_BRAS, x, z, Ev.rayon, ann + k * Ev.ecart, dmg);
+      if (zk < 0) break;
+      zLen[zk] = cote * 3 + (k % 3);
+      made++;
+    }
+    if (made === 0) return false;
+    curAttack = ATK_EVENTAIL;
+    rechargeMario(a);
+    E.state[i] = S_CAST;
+    E.timer[i] = ann + nc * Ev.ecart;
+    mEventails++;
+    audio.play(SFX.BOSS_TELEGRAPH);
+    return true;
+  }
+  if (a === ATK_BALAYAGE) {
+    const B = A.balayage;
+    if (d > B.distMax * MB[MB_EKV]) return false;
+    const zk = addZone(Z_FILB_A, E.x[i], E.z[i], B.largeur * 0.5, B.annonce, B.degats * E.mul[i] * MB[MB_EKD]);
+    if (zk < 0) return false;
+    const dir = rand() < 0.5 ? 1 : -1;
+    MB[MB_FILB_DIR] = dir;
+    MB[MB_FILB_TOUCHE] = 0;
+    zRot[zk] = Math.atan2(P.x - E.x[i], P.z - E.z[i]) - dir * B.arcDeg * RAD * 0.5;
+    zLen[zk] = B.longueur * MB[MB_EKV]; // le fil s'allonge avec l'escalade
+    curAttack = ATK_BALAYAGE;
+    rechargeMario(a);
+    E.state[i] = S_CAST;
+    E.timer[i] = B.annonce + B.duree;
+    mBalayages++;
+    audio.play(SFX.BOSS_ANNONCE_BALAYAGE);
+    return true;
+  }
+  if (a === ATK_LANCER) {
+    const L = A.lancer;
+    // le pantin en ronde le plus proche du héros
+    let best = -1;
+    let bd = 1e9;
+    for (let s = 0; s < PCAP; s++) {
+      if (pEtat[s] !== 1) continue;
+      const j = idxPantin(s);
+      if (j < 0) continue;
+      const qx = E.x[j] - P.x;
+      const qz = E.z[j] - P.z;
+      const q = qx * qx + qz * qz;
+      if (q < bd) {
+        bd = q;
+        best = s;
+      }
+    }
+    if (best < 0) return false;
+    const j = pIdx[best];
+    const x = P.x > lim ? lim : P.x < -lim ? -lim : P.x;
+    const z = P.z > lim ? lim : P.z < -lim ? -lim : P.z;
+    const zk = addZone(Z_LANCER, x, z, L.rayon, L.annonce, L.degats * E.mul[i] * MB[MB_EKD]);
+    if (zk < 0) return false;
+    zLen[zk] = best;
+    pEtat[best] = 2;
+    pT[best] = 0;
+    pD[best] = L.annonce;
+    pX0[best] = E.x[j];
+    pZ0[best] = E.z[j];
+    pX1[best] = x;
+    pZ1[best] = z;
+    curAttack = ATK_LANCER;
+    rechargeMario(a);
+    E.state[i] = S_CAST;
+    E.timer[i] = L.montee;
+    mLances++;
+    audio.play(SFX.BOSS_ANNONCE_OBUS);
+    return true;
+  }
+  if (a === ATK_ATTRAPE) {
+    attAVenir = A.attrape.mains + ekPlus;
+    MB[MB_ATT_T] = 0;
+    curAttack = ATK_ATTRAPE;
+    rechargeMario(a);
+    E.state[i] = S_CAST;
+    E.timer[i] = A.attrape.ecart * attAVenir;
+    mAttrapes++;
+    audio.play(SFX.BOSS_ANNONCE_RUEE);
+    return true;
+  }
+  if (a === ATK_RAPPEL) {
+    const R = A.rappel;
+    let made = 0;
+    for (let s = 0; s < PCAP; s++) {
+      if (pEtat[s] !== 1) continue;
+      const j = idxPantin(s);
+      if (j < 0) continue;
+      const qx = E.x[i] - E.x[j];
+      const qz = E.z[i] - E.z[j];
+      const q = Math.sqrt(qx * qx + qz * qz);
+      if (q < BODY_R + 1) continue;
+      const zk = addZone(Z_RAPPEL_A, E.x[j], E.z[j], R.largeur * 0.5, R.annonce, R.degats * E.mul[i] * MB[MB_EKD]);
+      if (zk < 0) break;
+      zRot[zk] = Math.atan2(qx, qz);
+      zLen[zk] = q - BODY_R;
+      zTic[zk] = s;
+      pEtat[s] = 3;
+      pT[s] = 0;
+      pD[s] = R.annonce + R.duree;
+      pX0[s] = E.x[j];
+      pZ0[s] = E.z[j];
+      pX1[s] = E.x[j] + (qx / q) * (q - BODY_R);
+      pZ1[s] = E.z[j] + (qz / q) * (q - BODY_R);
+      made++;
+    }
+    if (made === 0) return false;
+    curAttack = ATK_RAPPEL;
+    rechargeMario(a);
+    E.state[i] = S_CAST;
+    E.timer[i] = R.annonce + R.duree;
+    mRappels++;
+    audio.play(SFX.BOSS_ANNONCE_RUEE);
+    return true;
+  }
+  return false;
+}
+
+/** Série « attrape » : à l'échéance, un cercle là où est le héros, et un bras qui s'y lève. */
+function attrapeStep(i, dt) {
+  const At = BOSS_MARIO.attaques.attrape;
+  MB[MB_ATT_T] -= dt;
+  if (MB[MB_ATT_T] > 0) return;
+  MB[MB_ATT_T] += At.ecart;
+  attAVenir--;
+  const lim = WORLD.half - 1;
+  const x = P.x > lim ? lim : P.x < -lim ? -lim : P.x;
+  const z = P.z > lim ? lim : P.z < -lim ? -lim : P.z;
+  // bras du côté du héros, du bas vers le haut
+  const lat = (x - E.x[i]) * Math.cos(E.rot[i]) - (z - E.z[i]) * Math.sin(E.rot[i]);
+  const k = (lat > 0 ? 0 : 3) + 2 - (attBras++ % 3);
+  if (P.alive) {
+    const zk = addZone(Z_MAIN, x, z, At.rayon * MB[MB_EKV], At.annonce, At.degats * E.mul[i] * MB[MB_EKD]); // cercles plus larges avec l'escalade
+    if (zk >= 0) {
+      zLen[zk] = k;
+      audio.play(SFX.BOSS_TELEGRAPH);
+    }
+  }
+  if (attAVenir <= 0 && curAttack === ATK_ATTRAPE && !zoneMarioDe(Z_MAIN)) finAtkMario(E.bossIndex);
+}
+
+function zoneMarioDe(kind) {
+  for (let z = 0; z < zCount; z++) if (zKind[z] === kind) return true;
+  return false;
+}
+
+/** updateZones : zones du Marionnettiste (vrai si traitée). Parcours descendant : removeZone échange avec la dernière. */
+function zoneMario(k, dt) {
+  const kind = zKind[k];
+  if (kind < Z_ACCROCHE || kind > Z_RAPPEL) return false;
+  const i = E.bossIndex;
+  const A = BOSS_MARIO.attaques;
+  // bras qui suivent leur zone (lever pendant l'annonce, abattu à l'impact)
+  if ((kind === Z_BRAS || kind === Z_MAIN || kind === Z_ACCROCHE) && zD[k] > 0) {
+    const u = 1 - zT[k] / zD[k];
+    const haut = kind === Z_ACCROCHE ? 3 : 8 * (1 - u * u * u);
+    viser(zLen[k] | 0, zX[k], haut, zZ[k], 1);
+    if (kind === Z_ACCROCHE) BRAS_T[(zLen[k] | 0) * 5 + 4] = 0.2;
+    else plier(zLen[k] | 0, u);
+  }
+  if (kind === Z_FILB) {
+    filBalaie(k, dt);
+    return true;
+  }
+  if (kind === Z_RAPPEL) {
+    rappelStep(k, dt);
+    return true;
+  }
+  const t = zT[k] - dt;
+  if (t > 0) {
+    zT[k] = t;
+    return true;
+  }
+  zT[k] = 0;
+  if (kind === Z_FILB_A) {
+    zKind[k] = Z_FILB;
+    zT[k] = A.balayage.duree;
+    zD[k] = A.balayage.duree;
+    noteAnnonce(ATK_BALAYAGE, A.balayage.annonce);
+    audio.play(SFX.BOSS_LASER, zX[k], zZ[k]);
+    return true;
+  }
+  if (kind === Z_RAPPEL_A) {
+    zKind[k] = Z_RAPPEL;
+    noteAnnonce(ATK_RAPPEL, zD[k]);
+    zT[k] = A.rappel.duree;
+    zD[k] = A.rappel.duree;
+    audio.play(SFX.BOSS_SLAM, zX[k], zZ[k]);
+    return true;
+  }
+  const x = zX[k];
+  const z = zZ[k];
+  const r = zR[k];
+  const v = zV[k];
+  const ref = zLen[k] | 0;
+  const duree = zD[k];
+  const ang = zRot[k];
+  removeZone(k);
+  if (kind === Z_ACCROCHE) {
+    accrocher(x, z, ref, ang);
+    if (!zoneMarioDe(Z_ACCROCHE) && curAttack === ATK_ATTACHER) finAtkMario(i);
+    return true;
+  }
+  const M = BOSS.attacks.slam;
+  nStrikes++;
+  mImpacts++;
+  if (kind === Z_BRAS) {
+    noteAnnonce(ATK_EVENTAIL, duree);
+    damage.explode(x, z, r, 0, v, DMG_SRC.BOSS, DMG.NONE, FXK.BOSS_SLAM, M.trauma * 0.6, M.punch * 0.5, 0, -1, CAUSE.BOSS_BRAS);
+    audio.play(SFX.BOSS_SLAM, x, z);
+    viser(ref, x, 0, z, 1);
+    BRAS_T[ref * 5 + 4] = 0;
+    if (!zoneMarioDe(Z_BRAS) && curAttack === ATK_EVENTAIL) finAtkMario(i);
+  } else if (kind === Z_MAIN) {
+    noteAnnonce(ATK_ATTRAPE, duree);
+    damage.explode(x, z, r, 0, v, DMG_SRC.BOSS, DMG.NONE, FXK.BOSS_SLAM, M.trauma * 0.5, M.punch * 0.4, 0, -1, CAUSE.BOSS_MAIN);
+    audio.play(SFX.BOSS_SLAM, x, z);
+    viser(ref, x, 0, z, 1);
+    BRAS_T[ref * 5 + 4] = 0;
+    if (attAVenir <= 0 && !zoneMarioDe(Z_MAIN) && curAttack === ATK_ATTRAPE) finAtkMario(i);
+  } else if (kind === Z_LANCER) {
+    noteAnnonce(ATK_LANCER, duree);
+    damage.explode(x, z, r, 0, v, DMG_SRC.BOSS, DMG.NONE, FXK.BOSS_SLAM, M.trauma * 0.6, M.punch * 0.5, 0, -1, CAUSE.BOSS_PANTIN);
+    audio.play(SFX.BOSS_SLAM, x, z);
+    // le pantin se brise à l'impact
+    const s = ref;
+    if (pEtat[s] === 2) {
+      const j = idxPantin(s);
+      if (j >= 0) {
+        E.x[j] = x;
+        E.z[j] = z;
+        E.leve[j] = 0;
+        damage.killEnemy(j, DMG.NO_LOOT);
+      }
+      pEtat[s] = 0;
+      nPup--;
+    }
+    if (curAttack === ATK_LANCER) finAtkMario(i);
+  }
+  return true;
+}
+
+/** Plus courte annonce vue à l'impact, par attaque (tests : « annoncée avant de frapper »). */
+function noteAnnonce(a, duree) {
+  const o = MB_LANCER_MIN + (a - ATK_ATTACHER);
+  if (MB[o] === 0 || duree < MB[o]) MB[o] = duree;
+}
+
+/** Un robot du jeu (types de pantins.types, à tour de rôle) au bout du fil de la main h, au point (x, z), place ang sur la ronde. */
+function accrocher(x, z, h, ang) {
+  const Pa = BOSS_MARIO.pantins;
+  if (E.aliveCount >= WAVES.maxAlive) return;
+  let s = -1;
+  for (let q = 0; q < PCAP; q++) {
+    if (pEtat[q] === 0) {
+      s = q;
+      break;
+    }
+  }
+  if (s < 0) return;
+  const w = run.wave > 1 ? run.wave : 1;
+  const ty = Pa.types[typeSuivant % Pa.types.length];
+  typeSuivant++;
+  const j = enemies.spawn(ty, x, z, invocPvC2(w) * Pa.pvMul, invocDegatsC2(w));
+  if (j < 0) return;
+  E.flags[j] = EFLAG.PANTIN | EFLAG.NO_LOOT;
+  E.leve[j] = Pa.leve;
+  pUid[s] = E.uid[j];
+  pIdx[s] = j;
+  pMain[s] = h;
+  pEtat[s] = 1;
+  pAng[s] = ang;
+  nPup++;
+  mAttaches++;
+  nSummoned++;
+  fx.spawnRing(x, z, 1.4, BOSS_MARIO.fils.couleur);
+}
+
+/** Fil qui balaie : l'angle avance sur l'arc ; le héros est touché si le fil passe sur lui pendant ce pas (une fois). */
+function filBalaie(k, dt) {
+  const B = BOSS_MARIO.attaques.balayage;
+  const before = zT[k];
+  let left = before - dt;
+  if (left < 0) left = 0;
+  zT[k] = left;
+  const arc = B.arcDeg * RAD;
+  const dir = MB[MB_FILB_DIR];
+  if (P.alive && MB[MB_FILB_TOUCHE] === 0) {
+    const dx = P.x - zX[k];
+    const dz = P.z - zZ[k];
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d <= zLen[k] + P.rayonDegats && d > BODY_R * 0.5) {
+      const o0 = (1 - before / zD[k]) * arc;
+      const o1 = (1 - left / zD[k]) * arc;
+      const reach = zR[k] + P.rayonDegats;
+      const margin = d > reach ? Math.asin(reach / d) : Math.PI;
+      let rel = (Math.atan2(dx, dz) - zRot[k]) * dir;
+      rel -= Math.round((rel - arc * 0.5) / TWO_PI) * TWO_PI;
+      if (rel >= o0 - margin && rel <= o1 + margin && damage.hitPlayer(zV[k], HURT.BOSS, zX[k], zZ[k], CAUSE.BOSS_FIL) > 0) {
+        MB[MB_FILB_TOUCHE] = 1;
+        mTouches++;
+      }
+    }
+  }
+  const a = zRot[k] + dir * arc * (1 - left / zD[k]);
+  const ex = zX[k] + Math.sin(a) * zLen[k];
+  const ez = zZ[k] + Math.cos(a) * zLen[k];
+  viser(2, ex, 0, ez, 1);
+  viser(5, ex, 0, ez, 1);
+  if (left <= 0) {
+    removeZone(k);
+    if (curAttack === ATK_BALAYAGE) finAtkMario(E.bossIndex);
+  }
+}
+
+/** Pantin tiré vers lui : la zone dure le temps du trajet ; le héros sur la ligne parcourue est touché (une fois). */
+function rappelStep(k, dt) {
+  const s = zTic[k] | 0;
+  let left = zT[k] - dt;
+  if (left < 0) left = 0;
+  zT[k] = left;
+  const j = pEtat[s] === 3 ? idxPantin(s) : -1;
+  if (j >= 0 && zV[k] > 0 && P.alive) {
+    // segment parcouru par le pantin : de sa place à l'image d'avant à sa place maintenant (pantinsStep l'avance)
+    const ux = Math.sin(zRot[k]);
+    const uz = Math.cos(zRot[k]);
+    const dx = P.x - zX[k];
+    const dz = P.z - zZ[k];
+    const along = dx * ux + dz * uz;
+    const lat = dx * uz - dz * ux;
+    const u = 1 - left / zD[k];
+    const reach = zR[k] + P.rayonDegats;
+    if (along > -reach && along <= zLen[k] * u + reach && lat * lat <= reach * reach) {
+      if (damage.hitPlayer(zV[k], HURT.BOSS, E.x[j], E.z[j], CAUSE.BOSS_PANTIN) > 0) {
+        zV[k] = 0;
+        mTouches++;
+      }
+    }
+  }
+  if (left <= 0) {
+    removeZone(k);
+    if (pEtat[s] === 3) pEtat[s] = 1;
+    if (!zoneMarioDe(Z_RAPPEL) && !zoneMarioDe(Z_RAPPEL_A) && curAttack === ATK_RAPPEL) finAtkMario(E.bossIndex);
+  }
+}
+
+/** Les pantins : ronde autour de lui, vol des lancés, trajet des tirés ; un pantin détruit libère sa place. */
+function pantinsStep(i, dt) {
+  const Pa = BOSS_MARIO.pantins;
+  const kf = 1 - Math.exp(-Pa.ronde.suivi * dt);
+  const c = T[T_CLOCK];
+  for (let s = 0; s < PCAP; s++) {
+    if (pEtat[s] === 0) continue;
+    const j = idxPantin(s);
+    if (j < 0) {
+      // détruit par les armes : le fil se rompt
+      if (pEtat[s] === 2) {
+        for (let z = zCount - 1; z >= 0; z--) if (zKind[z] === Z_LANCER && (zLen[z] | 0) === s) removeZone(z);
+        if (curAttack === ATK_LANCER) finAtkMario(i);
+      }
+      pEtat[s] = 0;
+      nPup--;
+      mDetruits++;
+      continue;
+    }
+    const x0 = E.x[j];
+    const z0 = E.z[j];
+    let x = x0;
+    let z = z0;
+    if (pEtat[s] === 1) {
+      const a = pAng[s] + c * Pa.ronde.vitesse;
+      x += (E.x[i] + Math.sin(a) * Pa.ronde.rayon - x) * kf;
+      z += (E.z[i] + Math.cos(a) * Pa.ronde.rayon - z) * kf;
+      E.leve[j] = Pa.leve + Pa.bercement * Math.sin(c * 2.1 + s * 1.7);
+    } else if (pEtat[s] === 2) {
+      const L = BOSS_MARIO.attaques.lancer;
+      pT[s] += dt;
+      const t = pT[s];
+      if (t < L.montee) {
+        E.leve[j] = Pa.leve + (L.hauteur * 0.6) * (t / L.montee);
+      } else {
+        const u = (t - L.montee) / (pD[s] - L.montee);
+        const v = u > 1 ? 1 : u;
+        x = pX0[s] + (pX1[s] - pX0[s]) * v;
+        z = pZ0[s] + (pZ1[s] - pZ0[s]) * v;
+        E.leve[j] = L.hauteur * 0.6 * (1 - v) + 4 * L.hauteur * v * (1 - v) + Pa.leve * (1 - v);
+      }
+    } else if (pEtat[s] === 3) {
+      const R = BOSS_MARIO.attaques.rappel;
+      pT[s] += dt;
+      const u = (pT[s] - R.annonce) / R.duree;
+      if (u > 0) {
+        const v = u > 1 ? 1 : u;
+        x = pX0[s] + (pX1[s] - pX0[s]) * v * v;
+        z = pZ0[s] + (pZ1[s] - pZ0[s]) * v * v;
+      }
+      E.leve[j] = Pa.leve * 0.5;
+      viser(pMain[s], E.x[i] + (E.x[i] - x) * 0.3, MB[MB_HOVER] + 9, E.z[i] + (E.z[i] - z) * 0.3, 1);
+    }
+    const lim = WORLD.half - 0.5;
+    x = x > lim ? lim : x < -lim ? -lim : x;
+    z = z > lim ? lim : z < -lim ? -lim : z;
+    E.x[j] = x;
+    E.z[j] = z;
+    E.vx[j] = (x - x0) / dt;
+    E.vz[j] = (z - z0) / dt;
+    E.rot[j] = Math.atan2(P.x - x, P.z - z);
+  }
+}
+
+/**
+ * Fils coupés : le héros (en dash si pantins.coupe.dashSeul) passe sur la projection au sol d'un fil (du pantin au point sous
+ * la main qui le tient) — segment parcouru depuis l'image d'avant, ou à moins de coupe.portee. Le pantin s'effondre (détruit,
+ * sans butin) et le Marionnettiste perd coupe.perte de ses PV max (jamais le dernier : ses PV restent ≥ 1).
+ */
+function coupeFils(i) {
+  const C = BOSS_MARIO.pantins.coupe;
+  const px = P.x;
+  const pz = P.z;
+  const ok = MB[MB_CUT_OK] === 1 && P.alive && (!C.dashSeul || P.dashT > 0);
+  const qx = MB[MB_PX];
+  const qz = MB[MB_PZ];
+  MB[MB_PX] = px;
+  MB[MB_PZ] = pz;
+  MB[MB_CUT_OK] = 1;
+  if (!ok || !mCorps.estPret()) return;
+  const M = mCorps.MAINS;
+  for (let s = 0; s < PCAP; s++) {
+    if (pEtat[s] !== 1 && pEtat[s] !== 3) continue;
+    const j = idxPantin(s);
+    if (j < 0) continue;
+    const ax = E.x[j];
+    const az = E.z[j];
+    const bx = M[pMain[s] * 3];
+    const bz = M[pMain[s] * 3 + 2];
+    if (!coupe2D(qx, qz, px, pz, ax, az, bx, bz, C.portee + P.radius)) continue;
+    mCoupes++;
+    fx.spawnRing(ax, az, 1.6, BOSS_MARIO.fils.couleur);
+    audio.play(SFX.BOSS_SLAM, ax, az);
+    damage.killEnemy(j, DMG.NO_LOOT);
+    pEtat[s] = 0;
+    nPup--;
+    const perte = C.perte * E.maxHp[i];
+    E.hp[i] = E.hp[i] - perte > 1 ? E.hp[i] - perte : 1;
+    E.flash[i] = 1;
+  }
+}
+
+const C2D = new Float64Array(8);
+/** Le trajet (q → p) du héros croise-t-il le segment (a, b), ou p est-il à moins de r de lui ? (plan du sol) */
+function coupe2D(qx, qz, px, pz, ax, az, bx, bz, r) {
+  C2D[0] = bx - ax;
+  C2D[1] = bz - az;
+  const l2 = C2D[0] * C2D[0] + C2D[1] * C2D[1];
+  let t = l2 > 1e-9 ? ((px - ax) * C2D[0] + (pz - az) * C2D[1]) / l2 : 0;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const ex = ax + C2D[0] * t - px;
+  const ez = az + C2D[1] * t - pz;
+  if (ex * ex + ez * ez <= r * r) return true;
+  // intersection de segments
+  const rx = px - qx;
+  const rz = pz - qz;
+  const den = rx * C2D[1] - rz * C2D[0];
+  if (den > -1e-9 && den < 1e-9) return false;
+  const u = ((ax - qx) * C2D[1] - (az - qz) * C2D[0]) / den;
+  const v = ((ax - qx) * rz - (az - qz) * rx) / den;
+  return u >= 0 && u <= 1 && v >= 0 && v <= 1;
+}
+
+// ----- dessin --------------------------------------------------------------------------------------------------------
+const FW = new Float64Array(8); // fil en cours : a (xyz), b (xyz), phase de l'ondulation, amplitude
+let nFil = 0;
+let nCab = 0;
+
+/** Ombre au sol du segment qui vient d'être écrit dans SF (extrémités projetées le long du soleil), largeur × k. */
+function ombreF(k) {
+  const O = BOSS_MARIO.ombreFils;
+  if (nOmb >= lotOmbres.cap || (SF[1] > O.hautMax && SF[4] > O.hautMax)) return;
+  const ay = SF[1];
+  const by = SF[4];
+  const cw = SF[6];
+  const tw = SF[7];
+  const g = SF[8];
+  SF[0] -= ay * SOLEIL[0];
+  SF[2] -= ay * SOLEIL[1];
+  SF[1] = 0.04;
+  SF[3] -= by * SOLEIL[0];
+  SF[5] -= by * SOLEIL[1];
+  SF[4] = 0.04;
+  SF[6] = cw * k;
+  SF[7] = (cw > tw * 0.5 ? cw : tw * 0.5) * k;
+  SF[8] = O.opacite;
+  segmentF(lotOmbres, nOmb++);
+  SF[6] = cw;
+  SF[7] = tw;
+  SF[8] = g;
+}
+
+/** Un fil ondulant de (FW[0..2]) à (FW[3..5]) en `segments` rubans. */
+function filF(gain) {
+  const Fi = BOSS_MARIO.fils;
+  const n = Fi.segments;
+  if (nFil + n > lotFils.cap) return;
+  const ax = FW[0];
+  const ay = FW[1];
+  const az = FW[2];
+  const dx = FW[3] - ax;
+  const dy = FW[4] - ay;
+  const dz = FW[5] - az;
+  const h = Math.sqrt(dx * dx + dz * dz);
+  // ondulation dans le plan horizontal, en travers du fil (ou selon x pour un fil vertical)
+  const nx = h > 1e-4 ? -dz / h : 1;
+  const nz = h > 1e-4 ? dx / h : 0;
+  const w = T[T_CLOCK] * Fi.frequence * TWO_PI + FW[6];
+  const amp = FW[7];
+  const cw = Fi.coeurPx * 0.5;
+  const tw = Fi.halePx * 0.5;
+  let px = ax;
+  let py = ay;
+  let pz = az;
+  for (let q = 1; q <= n; q++) {
+    const u = q / n;
+    const o = amp * Math.sin(Math.PI * u) * Math.sin(w + u * 4.2);
+    const x = ax + dx * u + nx * o;
+    const y = ay + dy * u - Math.sin(Math.PI * u) * amp * 0.3;
+    const z = az + dz * u + nz * o;
+    SF[0] = px;
+    SF[1] = py;
+    SF[2] = pz;
+    SF[3] = x;
+    SF[4] = y;
+    SF[5] = z;
+    SF[6] = cw;
+    SF[7] = tw;
+    SF[8] = gain;
+    segmentF(lotFils, nFil++);
+    ombreF(BOSS_MARIO.ombreFils.largeur);
+    px = x;
+    py = y;
+    pz = z;
+  }
+}
+
+/** Hauteur du haut d'un robot (accroche du fil) : survol + hauteur du type + levée. */
+function hautRobot(j) {
+  const Ty = ENEMIES.types[E.type[j]];
+  return (Ty.hover || 0) + Ty.height * 0.95 + E.leve[j];
+}
+
+/** boss.sync : pose du corps, ombre, câbles, fils, puis lignes au sol des attaques (renvoie le nombre de rectangles). */
+function syncMario(i, nq) {
+  const V = BOSS_MARIO.vol;
+  const vivant = i >= 0 && E.alive[i] === 1 && mario;
+  const entree = arrival === A_MARIO;
+  const montre = (vivant || entree) && modeleFinal;
+  mCorps.setVisible(montre);
+  camera.ZOOM_PLAFOND[0] = montre ? BOSS_MARIO.camera.zoomMax : 0; // léger recul : il tient dans le cadre
+  nFil = 0;
+  nCab = 0;
+  nOmb = 0;
+  if (!montre) {
+    ombreMesh.visible = false;
+    envoyer(lotOmbres, 0, view.widthPx, view.heightPx);
+    envoyer(lotFils, 0, view.widthPx, view.heightPx);
+    envoyer(lotCables, 0, view.widthPx, view.heightPx);
+    return nq;
+  }
+  const c = T[T_CLOCK];
+  const bx = vivant ? E.x[i] : T[T_AX];
+  const bz = vivant ? E.z[i] : T[T_AZ];
+  const rot = vivant ? E.rot[i] : T[T_ROT];
+  const sw = Math.sin((c / V.periode) * TWO_PI);
+  const lat = V.balancement * sw;
+  // pose
+  MP[mCorps.MP_X] = bx + Math.cos(rot) * lat;
+  MP[mCorps.MP_Z] = bz - Math.sin(rot) * lat;
+  MP[mCorps.MP_Y] = (entree ? MB[MB_ENT_Y] : MB[MB_HOVER]) + 0.12 * Math.sin(c * 1.7);
+  MP[mCorps.MP_ROT] = rot;
+  MP[mCorps.MP_ROLL] = -V.roulis * sw + MB[MB_RL];
+  MP[mCorps.MP_TANGAGE] = MB[MB_TG];
+  MP[mCorps.MP_SPASME] = MB[MB_SPASME];
+  MP[mCorps.MP_JAMBES_L] = MB[MB_JL];
+  MP[mCorps.MP_TEMPS] = c;
+  const vf = vivant ? E.vx[i] * Math.sin(rot) + E.vz[i] * Math.cos(rot) : 0;
+  MP[mCorps.MP_JAMBES] = MB[MB_JB] - vf * V.jambesVitesse + Math.sin((c / V.jambesPeriode) * TWO_PI) * V.jambesOscille + (entree ? 0.15 : 0);
+  let tete = Math.atan2(P.x - bx, P.z - bz) - rot;
+  tete -= Math.round(tete / TWO_PI) * TWO_PI;
+  MP[mCorps.MP_TETE] = tete > 0.6 ? 0.6 : tete < -0.6 ? -0.6 : tete;
+  const fc = E.flash[i] * BOSS_MARIO.flashCoups; // coups reçus atténués ; le flash du changement de phase reste plein
+  const flash = vivant ? (fc > T[T_FLASH] ? fc : T[T_FLASH]) * (CF.reduits ? CF.flashBlanc : 1) : 0;
+  MP[mCorps.MP_FLASH] = flash;
+  MP[mCorps.MP_LUEUR] = vivant ? E.glow[i] * BOSS_MARIO.lueurPhase : 0; // la lueur de phase teintait tout le corps en rouge
+  MP[mCorps.MP_TIRE] = 0.22;
+  for (let k = 0; k < 30; k++) MP[mCorps.MP_BRAS + k] = BRAS_T[k];
+  mCorps.sync();
+  // fenêtre autour du héros (matériau partagé avec addReveal)
+  if (P.alive && revealReady) {
+    const back = P.radius;
+    uHole.x = P.x + uHoleDir.x * back;
+    uHole.y = PLAYER.height * 0.5 + uHoleDir.y * back;
+    uHole.z = P.z + uHoleDir.z * back;
+    uHole.w = BOSS.reveal.radius;
+  }
+  // ombre au sol (pendant l'entrée : elle grandit et fonce à mesure qu'il descend)
+  const O = BOSS_MARIO.ombre;
+  let rs = O.rayon;
+  if (entree) {
+    const N = BOSS_MARIO.entree;
+    const u = (MB[MB_ENT_Y] - MB[MB_HOVER]) / N.depart;
+    rs = O.rayon * (1.6 - 0.6 * (1 - (u > 1 ? 1 : u)));
+  }
+  const om = ombreMesh.matrix.elements;
+  om[0] = rs;
+  om[5] = 1;
+  om[10] = rs;
+  om[12] = MP[mCorps.MP_X];
+  om[13] = RENDER.decals.telegraph.y * 0.5;
+  om[14] = MP[mCorps.MP_Z];
+  ombreMesh.matrixWorldNeedsUpdate = true;
+  ombreMesh.visible = true;
+  entreeVue += entree ? 1 : 0;
+  // câbles : du dos jusqu'au-dessus de l'écran, un peu inclinés vers le haut de l'écran
+  const Cb = BOSS_MARIO.cables;
+  const CA = mCorps.CABLES;
+  for (let k = 0; k < 4; k++) {
+    const ax = CA[k * 3];
+    const ay = CA[k * 3 + 1];
+    const az = CA[k * 3 + 2];
+    const tx = ax + view.upX * Cb.haut * 0.25 + (k - 1.5) * 0.8;
+    const ty = ay + Cb.haut;
+    const tz = az + view.upZ * Cb.haut * 0.25;
+    let qx = ax;
+    let qy = ay;
+    let qz = az;
+    for (let q = 1; q <= Cb.segments; q++) {
+      const u = q / Cb.segments;
+      const o = Cb.ondulation * Math.sin(Math.PI * u) * Math.sin((c / Cb.periode) * TWO_PI + k);
+      const x = ax + (tx - ax) * u + o;
+      const y = ay + (ty - ay) * u;
+      const z = az + (tz - az) * u;
+      SF[0] = qx;
+      SF[1] = qy;
+      SF[2] = qz;
+      SF[3] = x;
+      SF[4] = y;
+      SF[5] = z;
+      SF[6] = Cb.largeurPx * 0.5;
+      SF[7] = Cb.largeurPx * 0.5;
+      SF[8] = 1;
+      segmentF(lotCables, nCab++);
+      ombreF(BOSS_MARIO.ombreFils.largeur);
+      qx = x;
+      qy = y;
+      qz = z;
+    }
+  }
+  // fils rouges
+  const Fi = BOSS_MARIO.fils;
+  const M = mCorps.MAINS;
+  const g = Fi.gain;
+  if (entree) {
+    // tension : les fils descendent des mains jusqu'au sol, autour de lui
+    const N = BOSS_MARIO.entree;
+    const t0 = N.alarme + N.descente * 0.5;
+    const u = (MB[MB_ENT] - t0) / (N.descente * 0.5 + N.tension);
+    if (u > 0) {
+      const v = u > 1 ? 1 : u;
+      for (let k = 0; k < 6; k++) {
+        FW[0] = M[k * 3];
+        FW[1] = M[k * 3 + 1];
+        FW[2] = M[k * 3 + 2];
+        FW[3] = FW[0];
+        FW[4] = FW[1] * (1 - v);
+        FW[5] = FW[2];
+        FW[6] = k;
+        FW[7] = Fi.ondulation * (1 - v);
+        filF(g);
+      }
+    }
+  }
+  for (let s = 0; s < PCAP; s++) {
+    if (pEtat[s] === 0) continue;
+    const j = idxPantin(s);
+    if (j < 0) continue;
+    const h = pMain[s];
+    FW[0] = M[h * 3];
+    FW[1] = M[h * 3 + 1];
+    FW[2] = M[h * 3 + 2];
+    FW[3] = E.x[j];
+    FW[4] = hautRobot(j);
+    FW[5] = E.z[j];
+    FW[6] = s * 1.3;
+    FW[7] = pEtat[s] === 1 ? Fi.ondulation : Fi.ondulation * 0.25;
+    filF(g);
+  }
+  for (let z = 0; z < zCount; z++) {
+    const kd = zKind[z];
+    if (kd === Z_ACCROCHE && zD[z] > 0) {
+      // le fil descend vers la marque pendant l'annonce
+      const u = 1 - zT[z] / zD[z];
+      const h = zLen[z] | 0;
+      FW[0] = M[h * 3];
+      FW[1] = M[h * 3 + 1];
+      FW[2] = M[h * 3 + 2];
+      FW[3] = FW[0] + (zX[z] - FW[0]) * u;
+      FW[4] = FW[1] * (1 - u);
+      FW[5] = FW[2] + (zZ[z] - FW[2]) * u;
+      FW[6] = z;
+      FW[7] = Fi.ondulation;
+      filF(g);
+    } else if (kd === Z_FILB) {
+      // le fil tendu : des deux mains du bas au bout du fil au sol, et le long du sol (la partie qui blesse)
+      const B = BOSS_MARIO.attaques.balayage;
+      const a = zRot[z] + MB[MB_FILB_DIR] * B.arcDeg * RAD * (1 - zT[z] / zD[z]);
+      const ex = zX[z] + Math.sin(a) * zLen[z];
+      const ez = zZ[z] + Math.cos(a) * zLen[z];
+      const nx = zX[z] + Math.sin(a) * BODY_R;
+      const nz = zZ[z] + Math.cos(a) * BODY_R;
+      for (let side = 0; side < 2; side++) {
+        const h = side === 0 ? 2 : 5;
+        FW[0] = M[h * 3];
+        FW[1] = M[h * 3 + 1];
+        FW[2] = M[h * 3 + 2];
+        FW[3] = side === 0 ? ex : nx;
+        FW[4] = 0.35;
+        FW[5] = side === 0 ? ez : nz;
+        FW[6] = side;
+        FW[7] = 0.05;
+        filF(g);
+      }
+      FW[0] = nx;
+      FW[1] = 0.35;
+      FW[2] = nz;
+      FW[3] = ex;
+      FW[4] = 0.35;
+      FW[5] = ez;
+      FW[6] = 0;
+      FW[7] = 0.04;
+      filF(g * 1.3);
+    }
+  }
+  envoyer(lotFils, nFil, view.widthPx, view.heightPx);
+  envoyer(lotCables, nCab, view.widthPx, view.heightPx);
+  envoyer(lotOmbres, nOmb, view.widthPx, view.heightPx);
+  return quadsMario(nq);
+}
+
+/** Lignes au sol : arc du fil qui balaie (annonce : rayon de départ et rayons fins sur l'arc), lignes des pantins tirés. */
+function quadsMario(nq) {
+  const Zc = BOSS.zone;
+  const qm = quadMesh.instanceMatrix.array;
+  const qc = quadMesh.instanceColor.array;
+  for (let z = 0; z < zCount && nq < QUAD_CAP; z++) {
+    const kd = zKind[z];
+    if (kd === Z_FILB_A || kd === Z_FILB) {
+      const B = BOSS_MARIO.attaques.balayage;
+      const arc = B.arcDeg * RAD;
+      const dir = MB[MB_FILB_DIR];
+      const firing = kd === Z_FILB;
+      const u = 1 - zT[z] / zD[z];
+      const pulse = CF.reduits ? u : 0.5 - 0.5 * Math.cos(u * u * Zc.blinks * TWO_PI);
+      const rayons = 8;
+      for (let r = firing ? 1 : 0; r <= rayons && nq < QUAD_CAP; r++) {
+        const f = r / rayons;
+        if (firing && f <= u) continue;
+        const a = zRot[z] + dir * arc * f;
+        const g = r === 0 ? BOSS.attacks.sweep.startGain * (0.65 + 0.35 * pulse) : BOSS.attacks.sweep.spokeGain * (firing || f <= u ? 1 : 0.35);
+        nq = rectSol(qm, qc, nq, zX[z], zZ[z], a, BODY_R, zLen[z] - BODY_R, r === 0 ? zR[z] * 2 : BOSS.attacks.sweep.spokeWidth, g);
+      }
+    } else if (kd === Z_RAPPEL_A || kd === Z_RAPPEL) {
+      const u = kd === Z_RAPPEL_A ? 1 - zT[z] / zD[z] : 1;
+      const pulse = CF.reduits ? u : 0.5 - 0.5 * Math.cos(u * u * Zc.blinks * TWO_PI);
+      nq = rectSol(qm, qc, nq, zX[z], zZ[z], zRot[z], 0, zLen[z], zR[z] * 2, Zc.baseGain * Zc.edgeBoost * (0.6 + 0.4 * pulse));
+    }
+  }
+  return nq;
+}
+
+const RS = new Float64Array(1);
+/** Rectangle à plat par-dessus les robots : de (x, z) + départ le long du cap, longueur, largeur, gain. */
+function rectSol(qm, qc, nq, x, z, rot, depart, len, larg, gain) {
+  if (nq >= QUAD_CAP || len <= 0) return nq;
+  const sn = Math.sin(rot);
+  const cs = Math.cos(rot);
+  const o = nq * 16;
+  qm[o] = cs * larg;
+  qm[o + 1] = 0;
+  qm[o + 2] = -sn * larg;
+  qm[o + 3] = 0;
+  qm[o + 4] = 0;
+  qm[o + 5] = 1;
+  qm[o + 6] = 0;
+  qm[o + 7] = 0;
+  qm[o + 8] = sn * len;
+  qm[o + 9] = 0;
+  qm[o + 10] = cs * len;
+  qm[o + 11] = 0;
+  qm[o + 12] = x + sn * depart + CONTOUR_D[0];
+  qm[o + 13] = CONTOUR_Y;
+  qm[o + 14] = z + cs * depart + CONTOUR_D[1];
+  qm[o + 15] = 1;
+  RS[0] = gain;
+  const q = nq * 3;
+  qc[q] = RS[0];
+  qc[q + 1] = RS[0];
+  qc[q + 2] = RS[0];
+  return nq + 1;
+}
+
+/** § E6.BOSS : un Marionnettiste a-t-il été détruit dans cette partie ? (purge.js : fin « tuee », l'exploit) */
+export function marioDetruit() {
+  return mMorts > 0;
+}
+
+/** Le boss suivi est-il le Marionnettiste ? (tests, interface) */
+export function estMarionnettiste() {
+  return mario || marioEntree;
+}
+
+function inspectMario() {
+  const pantins = [];
+  for (let s = 0; s < PCAP; s++) {
+    if (pEtat[s] === 0) continue;
+    const j = idxPantin(s);
+    pantins.push({ place: s, main: pMain[s], etat: ['libre', 'ronde', 'lance', 'tire'][pEtat[s]], uid: pUid[s], index: j, type: j >= 0 ? E.type[j] : -1, x: j >= 0 ? E.x[j] : 0, z: j >= 0 ? E.z[j] : 0, leve: j >= 0 ? E.leve[j] : 0, pantin: j >= 0 && (E.flags[j] & EFLAG.PANTIN) !== 0 });
+  }
+  const annonces = {};
+  for (let k = 0; k < ATK_M_CLES.length; k++) annonces[ATK_M_CLES[k]] = MB[MB_LANCER_MIN + k];
+  const mains = [];
+  for (let k = 0; k < 18; k++) mains.push(mCorps.MAINS[k]);
+  return {
+    actif: mario,
+    entree: arrival === A_MARIO ? { t: MB[MB_ENT], total: MB[MB_ENT_TOTAL], y: MB[MB_ENT_Y] } : null,
+    modele: modeleFinal,
+    corpsVisible: mCorps.maillage() !== null && mCorps.maillage().visible,
+    hover: MB[MB_HOVER],
+    pieds: MP[mCorps.MP_Y],
+    pantins,
+    nPantins: nPup,
+    fils: { ombres: lotOmbres ? lotOmbres.n : 0, segments: lotFils ? lotFils.n : 0, cables: lotCables ? lotCables.n : 0, coeurPx: BOSS_MARIO.fils.coeurPx, halePx: BOSS_MARIO.fils.halePx, echelle: lotFils ? lotFils.echelle.value : 0 },
+    ombre: ombreMesh !== null && ombreMesh.visible,
+    mains,
+    bras: Array.from(BRAS_T),
+    parPhase: [1, 2, 3].map((p) => ATK_M_CLES.filter((key, k) => allowed[(ATK_ATTACHER + k) * 4 + p] === 1)),
+    annonces,
+    entreeVue,
+    vie: MB[MB_VIE],
+    pendule: { tangage: MB[MB_TG], roulis: MB[MB_RL], jambes: MB[MB_JB], spasme: MB[MB_SPASME] },
+    escalade: { degats: MB[MB_EKD], cadence: MB[MB_EKR], vitesse: MB[MB_EKV], plus: ekPlus },
+    apparitions: nApparitions,
+    counts: { attaches: mAttaches, coupes: mCoupes, detruits: mDetruits, lances: mLances, eventails: mEventails, balayages: mBalayages, attrapes: mAttrapes, rappels: mRappels, impacts: mImpacts, touches: mTouches, passes: mPasses },
+  };
+}
+//#endregion e6:BOSS
+
 // =====================================================================================================================
 // Debug
 // =====================================================================================================================
@@ -2021,6 +4035,11 @@ export function inspect(out) {
   out.sweepDir = T[T_SW_DIR];
   out.sweepStart = T[T_SW_A0];
   out.slamLeft = slamLeft;
+  out.intro = intro; // § E6.C1
+  out.annonces = { slam: teleSlam, charge: teleCharge }; // § E6.C1 : s d'annonce de la frappe et de la ruée
+  out.c2b = inspectC2b(); // § E6.C2b
+  out.mario = inspectMario(); // § E6.BOSS
+  out.permises = ATTACK_KEYS.filter((key, a) => a > 0 && (allowed[a * 4 + 1] | allowed[a * 4 + 2] | allowed[a * 4 + 3]) === 1); // § E6.C1
   out.visiere = bossCorps.pret() ? [bossCorps.visiere[0], bossCorps.visiere[1], bossCorps.visiere[2]] : null;
   const zones = [];
   if (mark) {

@@ -21,9 +21,14 @@ import { chargerPieces } from './anim/pieces.js';
 import { EFLAG, FUSION_RULES, STATE, RECHARGES, TEXTES_N } from './config.js'; // § E3.F : règles des objets nés d'une fusion
 // § E4.G : un objet en mode recharge n'agit que pendant sa fenêtre (ouverte par cooldowns.update)
 import { ITEM_OPEN as IO } from './cooldowns.js';
+//#region e6:C11 — imports (§ E6.C11 : boutique permanente — Chance, Puissance des objets, Résurrection)
+import { BOUTIQUE_C11 } from './config.js';
+import { BOUTIQUE_F as BF11, BOUTIQUE_IDX as BI11 } from './meta.js';
+//#endregion e6:C11
 import * as meta from './meta.js'; // § E3.F : recettes découvertes (indice du choix de niveau) ; § E4.A : verrous (ITEM_OK)
 import { vuObjet } from './defis.js'; // § E4.A : Collection (objets obtenus)
-import { PAREFEU_DOME, PAREFEU_RESERVE } from './config.js'; // § E5.B : dôme du Pare-feu (src/vfx/dome-parefeu.js) — remplace les ondes visuelles
+import { PAREFEU_DOME, PAREFEU_RESERVE } from './config.js';
+import { PAREFEU_K3011 } from './config.js'; // § E6.K3011 : réserve du Pare-feu qui remonte peu à peu après un délai sans dégât // § E5.B : dôme du Pare-feu (src/vfx/dome-parefeu.js) — remplace les ondes visuelles
 import { ECLATS } from './config.js'; // § E5.Y : fragments des Éclats en vol
 import { SYNERGIE_OBJET, ligneEvoObjet } from './config.js'; // § E5.X7 (H2, H12) : synergie et évolution sur la carte
 //#region e5:X9-katana-puissance
@@ -33,6 +38,9 @@ import { BONUS, PROGRESSION } from './config.js'; // § E5.X9 (H1) : Puissance s
 //#region e5:AH-virus-gaz
 import { CONFORT_FLASHS, VIRUS_GAZ } from './config.js'; // § E5.AH : gaz des robots infectés, son d'infection
 //#endregion e5:AH-virus-gaz
+//#region e6:C5 — imports (§ E6.C5 : passifs unifiés, 6 emplacements × 5 niveaux, fusion au coffre suivant)
+import { BONUS_COUNT, PASSIFS_C5, lignesObjetC5, pasBonusC5, pileObjetC5, plafondObjetC5 } from './config.js';
+//#endregion e6:C5
 
 let ctx = null;
 let damage = null;
@@ -204,7 +212,8 @@ const S_REACT_DMG = 14; // § E3.F : dégâts de la dernière onde de coque (tes
 const S_REACT_X = 15; // § E5.H : centre de la dernière onde de coque (visuel)
 const S_REACT_Z = 16;
 const S_ABS = 17; // PV absorbés par le Pare-feu dans sa charge en cours (réserve PAREFEU_RESERVE.pv, Femz 20/11)
-const ST = new Float64Array(18);
+const S_CALME = 18; // § E6.K3011 : s simulées depuis le dernier coup reçu (bouclier ou PV)
+const ST = new Float64Array(19);
 let saveReady = 1; // la Sauvegarde est armée (une fois par vague)
 let saves = 0;
 let shieldBlocks = 0;
@@ -502,6 +511,8 @@ export function reset() {
   slots.fill(-1);
   slotCount = 0;
   fused.fill(0);
+  RESU11[0] = 0; // § E6.C11 : aucune résurrection utilisée
+  resetC5(); // § E6.C5 : plafonds (5 niveaux), fusions armées, déblocage des fusions
   qN = 0;
   busy = false;
   fired.fill(0);
@@ -556,7 +567,7 @@ function refresh() {
   mods.critMulAdd = value[ITEM.SCOPE];
   mods.berserk = value[ITEM.BERSERK];
   mods.fragmentMul = 1 + value[ITEM.MAGNET];
-  mods.luck = value[ITEM.LUCK];
+  mods.luck = value[ITEM.LUCK] + BF11[I_CHANCE11]; // § E6.C11 : Chance de la boutique (0 sans rang)
   // Overclock : PV max en moins, jamais sous minMaxHp (la part des bonus et de l'agent est lue par différence)
   const without = mods.maxHpAdd - ST[S_HP];
   let cut = I_OC.hpPerStack * (stacks[ITEM.OVERCLOCK] < MAXS[ITEM.OVERCLOCK] ? stacks[ITEM.OVERCLOCK] : MAXS[ITEM.OVERCLOCK]); // § E5.AJ
@@ -604,10 +615,12 @@ export function add(id, n) {
   if (id >= N) {
     const f = id - N;
     if (!(f < FUSION_COUNT) || fused[f] === 0) return false;
+    if (PASSIFS_C5.actif && stacks[FUSIONS[f].a] >= MAXS[FUSIONS[f].a] && stacks[FUSIONS[f].b] >= MAXS[FUSIONS[f].b]) return false; // § E6.C5 : au niveau max
     stacks[FUSIONS[f].a] = Math.min(MAXS[FUSIONS[f].a], stacks[FUSIONS[f].a] + k); // § E5.AJ : plafond de chaque ingrédient
     stacks[FUSIONS[f].b] = Math.min(MAXS[FUSIONS[f].b], stacks[FUSIONS[f].b] + k);
   } else {
     if (id < 0) return false;
+    if (PASSIFS_C5.actif && stacks[id] >= MAXS[id]) return false; // § E6.C5 : au niveau max, rien ne change (disquette : soin)
     if (stacks[id] === 0 && fused[pairOf(id)] === 0) {
       if (slotCount >= SLOTS) return false;
       slots[slotCount++] = id;
@@ -664,6 +677,7 @@ export function getSlotCount() {
 export function slotStacks(k) {
   const id = slots[k];
   if (id < 0) return 0;
+  if (id >= PB) return ctx !== null && ctx.progression ? ctx.progression.getStacks(id - PB) : 0; // § E6.C5 : niveau du bonus
   return id >= N ? stacks[FUSIONS[id - N].a] : stacks[id];
 }
 
@@ -766,6 +780,7 @@ export function rollOffer(rarity, out, rnd = rand, taken = null) {
   for (let f = 0; f < FUSION_COUNT; f++) {
     if (fused[f] === 0 || BANS.items[N + f] === 1) continue;
     if (taken !== null && indexIn(taken, N + f)) continue;
+    if (PASSIFS_C5.actif && stacks[FUSIONS[f].a] >= MAXS[FUSIONS[f].a] && stacks[FUSIONS[f].b] >= MAXS[FUSIONS[f].b]) continue; // § E6.C5 : au niveau max
     cand[n++] = N + f;
   }
   if (n === 0) return false;
@@ -774,13 +789,30 @@ export function rollOffer(rarity, out, rnd = rand, taken = null) {
   return true;
 }
 
+/**
+ * § E6.C3 : l'objet id sur une carte de niveau — 0 : pas proposable ; 1 : NOUVEAU (la rangée a une place) ; 2 : possédé,
+ * montable d'un exemplaire. Mêmes règles que rollOffer (banni, verrouillé par la méta, ingrédient fusionné, plafond),
+ * SANS rareté (les cartes n'en ont plus). Objet né d'une fusion (id ≥ ITEM_COUNT) : 2 si la fusion est faite.
+ */
+export function etatCarte(id) {
+  if (!(id >= 0)) return 0;
+  if (id >= N) {
+    const f = id - N;
+    if (!(f < FUSION_COUNT) || fused[f] !== 1 || BANS.items[id] === 1) return 0;
+    return PASSIFS_C5.actif && stacks[FUSIONS[f].a] >= MAXS[FUSIONS[f].a] && stacks[FUSIONS[f].b] >= MAXS[FUSIONS[f].b] ? 0 : 2; // § E6.C5
+  }
+  if (BANS.items[id] === 1 || meta.ITEM_OK[id] === 0 || fused[pairOf(id)] === 1 || stacks[id] >= MAXS[id]) return 0;
+  if (stacks[id] > 0) return 2;
+  return slotCount < SLOTS ? 1 : 0;
+}
+
 function indexIn(list, id) {
   for (let k = 0; k < list.length; k++) if (list[k] === id) return true;
   return false;
 }
 
-/** Remplit out pour l'objet id offert à la rareté rarity (hors combat). */
-export function describe(id, rarity, out) {
+/** Remplit out pour l'objet id offert à la rareté rarity (hors combat). gainImpose > 0 : niveaux du lot (§ E6.C6). */
+export function describe(id, rarity, out, gainImpose = 0) {
   out.id = id;
   out.rarity = rarity;
   if (id >= N) {
@@ -797,7 +829,7 @@ export function describe(id, rarity, out) {
     return out;
   }
   const I = ITEMS[id];
-  let gain = lotItemStacks(rarity, I.tier);
+  let gain = gainImpose > 0 ? gainImpose : lotItemStacks(rarity, I.tier); // § E6.C6 : un lot de coffre donne des NIVEAUX (G6)
   if (stacks[id] + gain > MAXS[id]) gain = MAXS[id] > stacks[id] ? MAXS[id] - stacks[id] : 1; // § E5.AJ : « ×4 → ×5 »
   out.key = I.key;
   out.name = I.name;
@@ -812,6 +844,11 @@ export function describe(id, rarity, out) {
   //#region e5:O-noms-guide
   // § E5.O (Femz, 21/11) : un effet chiffré par ligne — la pile passe sous la valeur (« · » avant)
   out.desc = I.desc + '\n' + cap(I.what) + ' : ' + (stacks[id] > 0 ? out.now + ' → ' : '') + out.next + (I.pile ? '\n' + I.pile : '');
+  if (PASSIFS_C5.actif) {
+    // § E6.C5 : un chiffre qui monte par ligne (impulsion, éclat, PV max, drones), plus aucun exemplaire dans le texte
+    const pile = pileObjetC5(id);
+    out.desc = I.desc + '\n' + cap(I.what) + ' : ' + (stacks[id] > 0 ? out.now + ' → ' : '') + out.next + lignesObjetC5(id, stacks[id], stacks[id] + gain) + (pile ? '\n' + pile : '');
+  }
   //#endregion e5:O-noms-guide
   // § E4.G : objet en mode recharge — l'effet, puis « Recharge 6,0 s → 5,7 s · Action 2,0 s → 2,2 s » (piles actuelles → après le lot)
   if (cdMod !== null && cdMod.isCooldown(1, id)) out.desc += '\n' + cdMod.salvesTexte(1, id, stacks[id], stacks[id] + gain); // § E4.N.2 : sans la phrase RECHARGE_TXT
@@ -828,7 +865,7 @@ function cap(s) {
 
 /** Fusion k possible : ses deux ingrédients ont ITEM_RULES.fusionAt piles. Étape 2 : toujours false (FUSIONS[k].enabled). */
 export function canFuse(k) {
-  return k >= 0 && k < FUSION_COUNT && FUSIONS[k].enabled === true && isFusable(k);
+  return k >= 0 && k < FUSION_COUNT && FUSIONS[k].enabled === true && FUS_C5[F_OK] === 1 && isFusable(k); // § E6.C5 : débloquées
 }
 
 function isFusable(k) {
@@ -975,6 +1012,7 @@ function majBouclier() {
  * tout de suite — sans frapper.
  */
 export function onPlayerHitF(amount) {
+  ST[S_CALME] = 0; // § E6.K3011 : un coup reçu relance le délai de la recharge peu à peu du Pare-feu
   if (stacks[ITEM.SHIELD] > 0 && ST[S_SHIELD] <= 0) {
     // Femz, 20/11 soir : le bouclier chargé ENCAISSE le coup (réserve PAREFEU_RESERVE.pv) ; il ne tombe que quand la
     // réserve est vide — et le coup qui la vide est arrêté en entier (rien ne déborde sur les PV)
@@ -1017,6 +1055,7 @@ export function onPlayerHitF(amount) {
     }
     return 1;
   }
+  if (resurrectionC11(amount)) return 1; // § E6.C11 : après la Sauvegarde (elle passe d'abord, une fois par vague)
   if (stacks[ITEM.REACTIVE] > 0 && ST[S_REACT] <= 0 && IO[ITEM.REACTIVE] === 1) {
     ST[S_REACT] = cdMod !== null && cdMod.isCooldown(1, ITEM.REACTIVE) ? REACT_EVERY : REACT_CD; // § E4.G
     REG[0] = value[ITEM.REACTIVE];
@@ -1037,7 +1076,8 @@ PUI[0] = 1;
 const B_PUI = PROGRESSION.bonuses[BONUS.DAMAGE];
 function majPuissance() {
   const pr = ctx !== null && ctx.progression ? ctx.progression : null;
-  PUI[0] = 1 + (pr !== null ? pr.getStacks(BONUS.DAMAGE) : 0) * B_PUI.value;
+  const P5 = pasBonusC5(B_PUI); // § E6.C5 : gain par niveau de G4 (+10 %, comme avant)
+  PUI[0] = 1 + (pr !== null ? pr.getStacks(BONUS.DAMAGE) : 0) * (P5 !== null ? P5.gain : B_PUI.value) + BF11[I_PUI11]; // § E6.C11 : Puissance de la boutique
 }
 //#endregion e5:X9-katana-puissance
 
@@ -1943,6 +1983,16 @@ export function update(dt) {
     }
   }
   if (stacks[ITEM.SHIELD] === 0) ST[S_ABS] = 0; // objet perdu : la prochaine prise repart d'une réserve pleine
+  //#region e6:K3011
+  // § E6.K3011 : bouclier chargé et entamé, `delai` s sans dégât → la réserve remonte peu à peu (du vide au plein en
+  // recharge × dureeMul s). Vidé (S_SHIELD > 0) : inchangé, il revient plein après sa recharge.
+  ST[S_CALME] += dt;
+  if (PAREFEU_K3011.actif && stacks[ITEM.SHIELD] > 0 && ST[S_SHIELD] <= 0 && ST[S_ABS] > 0 && ST[S_CALME] >= PAREFEU_K3011.delai) {
+    const duree = value[ITEM.SHIELD] * PAREFEU_K3011.dureeMul;
+    ST[S_ABS] -= duree > 0 ? (PAREFEU_RESERVE.pv / duree) * dt : ST[S_ABS];
+    if (ST[S_ABS] < 0) ST[S_ABS] = 0;
+  }
+  //#endregion e6:K3011
   majBouclier();
   if (ST[S_REACT] > 0) ST[S_REACT] -= dt;
   if (ST[S_LEECH] < LEECH_MAX) {
@@ -2151,8 +2201,13 @@ export function inspect(out) {
   out.peakPerFrame = pk; // plus grand nombre de déclenchements d'un objet en une image
   out.rolls = rl; // tirages réussis, avant le plafond par image
   out.slots = [];
-  for (let k = 0; k < slotCount; k++) out.slots.push(slots[k] >= N ? FUSIONS[slots[k] - N].key : ITEMS[slots[k]].key);
+  for (let k = 0; k < slotCount; k++) out.slots.push(slots[k] >= PB ? 'bonus:' + PROGRESSION.bonuses[slots[k] - PB].key : slots[k] >= N ? FUSIONS[slots[k] - N].key : ITEMS[slots[k]].key); // § E6.C5 : bonus
   out.slotCount = slotCount;
+  out.c5 = PASSIFS_C5.actif; // § E6.C5 : bonus et objets dans la même rangée
+  out.plafonds = Array.from(MAXS);
+  out.fusionsOuvertes = FUS_C5[F_OK] === 1;
+  out.fusionsArmees = [];
+  for (let k = 0; k < FUSION_COUNT; k++) if (armee[k] === 1) out.fusionsArmees.push(FUSIONS[k].key);
   out.procHits = procHits;
   out.dropped = dropped;
   out.queuePeak = queuePeak;
@@ -2172,9 +2227,13 @@ export function inspect(out) {
   out.shieldCd = ST[S_SHIELD];
   out.shieldBlocks = shieldBlocks;
   out.shieldAbs = ST[S_ABS];
+  out.shieldCalme = ST[S_CALME]; // § E6.K3011
+  out.shieldValue = value[ITEM.SHIELD]; // recharge du Pare-feu (s), à ses exemplaires
   out.reactiveCd = ST[S_REACT];
   out.saveReady = saveReady === 1;
   out.saves = saves;
+  out.resurrections = RESU11[0]; // § E6.C11
+  out.puissanceObjets = PUI[0]; // § E6.C11 : × des coups d'objet (Puissance des cartes + boutique)
   out.drones = drones;
   out.droneShots = droneShots;
   out.droneModel = droneReady;
@@ -2436,7 +2495,7 @@ function bothInSlots(k) {
 /** Fusion à faire maintenant (−1 : aucune) : la première recette ouverte dont les deux ingrédients ont fusionAt piles. */
 export function pendingFusion() {
   if (autoFuse === 0) return -1;
-  for (let k = 0; k < FUSION_COUNT; k++) if (canFuse(k) && bothInSlots(k)) return k;
+  for (let k = 0; k < FUSION_COUNT; k++) if (canFuse(k) && bothInSlots(k) && (!auCoffreC5() || armee[k] === 1)) return k; // § E6.C5 : au coffre suivant
   return -1;
 }
 
@@ -2448,7 +2507,7 @@ export function fusionHint(id) {
   if (!(id >= 0 && id < N)) return '';
   const k = pairOf(id);
   const F = FUSIONS[k];
-  if (!F.enabled || fused[k] === 1) return '';
+  if (!F.enabled || fused[k] === 1 || FUS_C5[F_OK] === 0) return ''; // § E6.C5 : fusions pas encore débloquées
   const other = F.a === id ? F.b : F.a;
   if (stacks[other] === 0) return '';
   return meta.isDiscovered('fusions', k) ? '→ ' + F.name : '';
@@ -2459,7 +2518,7 @@ export function fusionMate(id) {
   if (!(id >= 0 && id < N)) return false;
   const k = pairOf(id);
   const F = FUSIONS[k];
-  if (!F.enabled || fused[k] === 1) return false;
+  if (!F.enabled || fused[k] === 1 || FUS_C5[F_OK] === 0) return false; // § E6.C5
   return stacks[F.a === id ? F.b : F.a] > 0;
 }
 
@@ -2560,3 +2619,116 @@ export function evoShieldTickF() {
 export function evoPulses() {
   return pulses;
 }
+
+//#region e6:C5
+// =====================================================================================================================
+// § E6.C5 — passifs unifiés (docs/refonte-vs.md G4, G5 ; réglages : PASSIFS_C5, config.js région e6:C5).
+// La rangée `slots` (6) est celle des PASSIFS : objet (id < N), objet né d'une fusion (N + k), ou bonus b (PB + b, posé
+// par progression.applyChoice à sa 1re prise). Les niveaux des bonus restent dans progression (getStacks) ; ceux des
+// objets ici (stacks), plafonnés à PASSIFS_C5.niveauMax (MAXS, relu à chaque partie). Une fusion n'est faite qu'au COFFRE
+// suivant : armerFusions (chests.rollLots, à l'ouverture d'un coffre) arme les recettes prêtes ; pendingFusion ne rend
+// qu'une recette armée, et main joue l'écran de fusion quand le coffre est refermé (priorité 5, inchangée).
+// =====================================================================================================================
+const PB = N + FUSION_COUNT; // 1er identifiant de bonus dans la rangée
+const armee = new Uint8Array(FUSION_COUNT); // 1 : un coffre a été ouvert alors que la fusion k était prête
+const F_OK = 0;
+/** [0] = 1 : fusions débloquées pour cette partie (PASSIFS_C5.fusions.deblocage, lu au reset). Lecture seule. */
+export const FUS_C5 = new Uint8Array(1);
+FUS_C5[F_OK] = 1;
+
+function auCoffreC5() {
+  return PASSIFS_C5.actif && PASSIFS_C5.fusions.auCoffre;
+}
+
+/** Nouvelle partie (reset, hors combat) : plafonds de la partie, fusions désarmées, déblocage relu dans la méta. */
+function resetC5() {
+  for (let k = 0; k < N; k++) MAXS[k] = Math.min(65535, plafondObjetC5(k));
+  armee.fill(0);
+  const D = PASSIFS_C5.fusions.deblocage;
+  FUS_C5[F_OK] = !PASSIFS_C5.actif || D === 'toujours' || meta.getMode() === 'tout' || meta.evolutionCount() >= 1 ? 1 : 0;
+}
+
+/**
+ * Un coffre s'ouvre (chests.rollLots, hors combat) : chaque fusion prête (débloquée, ses deux objets au niveau 5 et dans
+ * la rangée) est armée ; elle se fera quand le coffre sera refermé. Rend le nombre de fusions armées.
+ */
+export function armerFusions() {
+  let n = 0;
+  for (let k = 0; k < FUSION_COUNT; k++) {
+    if (armee[k] === 0 && canFuse(k) && bothInSlots(k)) armee[k] = 1;
+    n += armee[k];
+  }
+  return n;
+}
+
+/** Une place de passif est-elle libre (bonus ou objet nouveau) ? */
+export function placePassifLibre() {
+  return slotCount < SLOTS;
+}
+
+/**
+ * Le bonus b (BONUS.*) vient d'être pris pour la 1re fois (progression.applyChoice) : il prend une place de la rangée.
+ * C5 éteint : rien (les bonus n'ont pas de place). false, sans rien changer : rangée pleine.
+ */
+export function poserBonus(b) {
+  if (!PASSIFS_C5.actif) return true;
+  if (!(b >= 0 && b < BONUS_COUNT)) return false;
+  for (let s = 0; s < slotCount; s++) if (slots[s] === PB + b) return true;
+  if (slotCount >= SLOTS) return false;
+  slots[slotCount++] = PB + b;
+  return true;
+}
+
+/** Debug et tests : débloque (1) ou verrouille (0) les fusions pour la partie en cours ; rend l'état. */
+export function setFusionsOuvertes(on) {
+  FUS_C5[F_OK] = on ? 1 : 0;
+  return FUS_C5[F_OK] === 1;
+}
+//#endregion e6:C5
+
+//#region e6:C6
+// =====================================================================================================================
+// § E6.C6 — lots de coffre « niveaux d'un passif TENU » (docs/refonte-vs.md G6 : jamais rien de nouveau au coffre, des
+// niveaux pour ce qu'on a). Lecture de la rangée des passifs (objets, objets nés d'une fusion, bonus) ; hors combat.
+// =====================================================================================================================
+/** Identifiant du passif de la case k : objet (< ITEM_COUNT), objet né d'une fusion (ITEM_COUNT + f), bonus (≥ PB_C6). */
+export function idCase(k) {
+  return k >= 0 && k < slotCount ? slots[k] : -1;
+}
+/** 1er identifiant de bonus dans la rangée (bonus b = PB_C6 + b). */
+export const PB_C6 = PB;
+/** Niveau du passif de la case k (bonus : progression ; objet né d'une fusion : son 1er ingrédient) ; 0 : vide. */
+export function niveauCase(k) {
+  return slotStacks(k);
+}
+/** Niveau max du passif de la case k (5 sous C5 ; objet né d'une fusion : ses ingrédients sont déjà au max). */
+export function maxCase(k) {
+  const id = idCase(k);
+  if (id < 0) return 0;
+  if (id >= PB) return PROGRESSION.bonuses[id - PB].maxStacks;
+  if (id >= N) return MAXS[FUSIONS[id - N].a];
+  return MAXS[id];
+}
+//#endregion e6:C6
+
+//#region e6:C11
+// § E6.C11 (G14) : Résurrection achetée en boutique — un coup mortel est annulé, BF11[résurrection] fois par partie,
+// après la Sauvegarde ; PV rendus = BOUTIQUE_C11.resurrection.pv × PV max, invulnérabilité invulnS. RESU11[0] :
+// résurrections utilisées dans la partie (entier, rien d'alloué).
+const RESU11 = new Int32Array(1);
+const I_CHANCE11 = BI11.chance;
+const I_PUI11 = BI11.puissance;
+const I_RESU11 = BI11.resurrection;
+const R11 = BOUTIQUE_C11.resurrection;
+function resurrectionC11(amount) {
+  if (!BOUTIQUE_C11.actif || RESU11[0] >= BF11[I_RESU11] || P.hp - amount > 0 || debug.isInvincible()) return false;
+  RESU11[0]++;
+  P.hp = R11.pv * P.maxHp;
+  if (P.invulnT < R11.invulnS) P.invulnT = R11.invulnS;
+  clearShots = 1;
+  audio.play(SFX.ITEM_SHIELD);
+  fx.hitstop();
+  ctx.ui.queueBanner(R11.banniere, 1.4);
+  return true;
+}
+//#endregion e6:C11

@@ -1,0 +1,2467 @@
+/* =====================================================================================================================
+   REFONTE D'APRÈS VS — CHANTIER U6 (ARCHITECTURE.md § E6.U6 ; maquettes choisies par Femz le 29/11, branche vs-propal :
+   docs/refonte/propositions/rarete-A, coffre-C, cartes-B, decryptage-A, fin-A). Feuille chargée APRÈS ui-pile.css
+   (index.html). Les écrans refaits portent la classe .sr-u6 (posée par ui.js selon UI_U6.ecrans) : chaque règle passe
+   devant celles de la Pile par cette classe, sans !important. Couleurs et réglages : variables posées par ui-u6.js depuis
+   UI_U6 (config.js, région e6:U6). Aucun filter (ui.test H), animations en transform / opacity seulement.
+   Unités : rem (16 px à 1280 × 720, 32 px à 2560 × 1440) ; l'écran fait 80 × 45 rem à 16:9.
+   ===================================================================================================================== */
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   1. RARETÉ A — « échelle de lumière » : plus c'est rare, plus le cadre est épais, plus ça brille, plus ça bouge.
+   Une case .u6-tuile[data-r] : cadre (box-shadow intérieure), fond teinté, lueur (::after, qui respire en Rare),
+   rayons qui tournent (Légendaire), reflet qui passe et coins (Épique et plus), étincelles (Légendaire), et pour Divin
+   un cadre à lui : irisé, reflets qui tournent, double filet, deux gemmes. Échelle (Femz, 29/11) : Brut, Compilé, Rare,
+   Épique, Légendaire, Divin.
+   data-r = -1 : case neutre (cartes de niveau : pas de rareté, G2). Brut et Compilé ne bougent pas.
+   --------------------------------------------------------------------------------------------------------------------- */
+.u6-tuile {
+  --rc: #8ea69a;
+  --cadre: 0.125rem;
+  --lueur: 0rem;
+  --fond: 3%;
+  position: relative;
+  isolation: isolate;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 4rem;
+  height: 4rem;
+  overflow: visible;
+  background:
+    radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--rc) calc(var(--fond) * 1.6), transparent), transparent 72%),
+    linear-gradient(160deg, color-mix(in srgb, var(--rc) var(--fond), #0b1116) 0%, #0a0f14 100%);
+  box-shadow: inset 0 0 0 var(--cadre) var(--rc);
+}
+.u6-tuile[data-r='-1'] {
+  --rc: rgba(233, 240, 236, 0.28);
+  background: linear-gradient(160deg, #10171d 0%, #0a0f14 100%);
+}
+.u6-tuile[data-r='0'] { --rc: var(--u6-r0); --cadre: var(--u6-cadre-0); --lueur: var(--u6-lueur-0); --fond: var(--u6-fond-0); }
+.u6-tuile[data-r='1'] { --rc: var(--u6-r1); --cadre: var(--u6-cadre-1); --lueur: var(--u6-lueur-1); --fond: var(--u6-fond-1); }
+.u6-tuile[data-r='2'] { --rc: var(--u6-r2); --cadre: var(--u6-cadre-2); --lueur: var(--u6-lueur-2); --fond: var(--u6-fond-2); }
+.u6-tuile[data-r='3'] { --rc: var(--u6-r3); --cadre: var(--u6-cadre-3); --lueur: var(--u6-lueur-3); --fond: var(--u6-fond-3); }
+.u6-tuile[data-r='4'] { --rc: var(--u6-r4); --cadre: var(--u6-cadre-4); --lueur: var(--u6-lueur-4); --fond: var(--u6-fond-4); }
+.u6-tuile[data-r='5'] { --rc: var(--u6-r5); --cadre: var(--u6-cadre-5); --lueur: var(--u6-lueur-5); --fond: var(--u6-fond-5); }
+
+/* la lueur : un calque derrière la case, sa seule ombre portée à la couleur de la rareté */
+.u6-tuile::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  box-shadow: 0 0 var(--lueur) color-mix(in srgb, var(--rc) 75%, transparent), 0 0 calc(var(--lueur) * 0.4) color-mix(in srgb, var(--rc) 55%, transparent);
+  opacity: 1;
+}
+.u6-tuile[data-r='-1']::after,
+.u6-tuile[data-r='0']::after {
+  content: none;
+}
+.u6-tuile[data-r='2']::after {
+  animation: u6-respire var(--u6-respire, 2s) ease-in-out infinite alternate;
+}
+@keyframes u6-respire {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+
+:root .u6-tuile.u6-tuile > .sr-ic.sr-ic {
+  position: relative;
+  z-index: 2;
+  width: 76%;
+  height: 76%;
+  font-size: inherit;
+}
+
+/* rayons qui tournent (Légendaire) : un disque de rayons, masqué en rond, plus grand que la case */
+.u6-tuile > .u6-rayons {
+  display: none;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: -2;
+  width: 200%;
+  height: 200%;
+  margin: -100% 0 0 -100%;
+  pointer-events: none;
+  background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--rc) 42%, transparent) 0deg 9deg, transparent 9deg 30deg);
+  -webkit-mask: radial-gradient(circle, #000 22%, transparent 68%);
+  mask: radial-gradient(circle, #000 22%, transparent 68%);
+}
+.u6-tuile[data-r='4'] > .u6-rayons {
+  display: block;
+  animation: u6-tourne var(--u6-rayons, 7s) linear infinite;
+}
+@keyframes u6-tourne {
+  to { transform: rotate(360deg); }
+}
+
+/* reflet qui passe (Épique et plus) : une bande claire inclinée, découpée par la case */
+.u6-tuile > .u6-reflet {
+  display: none;
+  position: absolute;
+  inset: var(--cadre);
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+}
+.u6-tuile > .u6-reflet::before {
+  content: '';
+  position: absolute;
+  top: -30%;
+  bottom: -30%;
+  left: 0;
+  width: 26%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, #ffffff 34%, transparent), transparent);
+  transform: translateX(-160%) skewX(-20deg);
+}
+.u6-tuile:is([data-r='3'], [data-r='4'], [data-r='5']) > .u6-reflet {
+  display: block;
+}
+.u6-tuile:is([data-r='3'], [data-r='4'], [data-r='5']) > .u6-reflet::before {
+  animation: u6-reflet calc(var(--u6-reflet, 1.5s) * 2) ease-in-out infinite;
+}
+@keyframes u6-reflet {
+  0% { transform: translateX(-160%) skewX(-20deg); }
+  50%, 100% { transform: translateX(480%) skewX(-20deg); }
+}
+
+/* coins (Épique, Légendaire) : quatre carrés creux à cheval sur les angles (référence rarete-apercu) */
+.u6-tuile > .u6-coins {
+  display: none;
+  position: absolute;
+  inset: -6%;
+  z-index: 3;
+  pointer-events: none;
+  background:
+    linear-gradient(#0b1116, #0b1116) left 3% top 3% / 9% 9% no-repeat,
+    linear-gradient(#0b1116, #0b1116) right 3% top 3% / 9% 9% no-repeat,
+    linear-gradient(#0b1116, #0b1116) left 3% bottom 3% / 9% 9% no-repeat,
+    linear-gradient(#0b1116, #0b1116) right 3% bottom 3% / 9% 9% no-repeat,
+    linear-gradient(var(--rc), var(--rc)) left 0 top 0 / 15% 15% no-repeat,
+    linear-gradient(var(--rc), var(--rc)) right 0 top 0 / 15% 15% no-repeat,
+    linear-gradient(var(--rc), var(--rc)) left 0 bottom 0 / 15% 15% no-repeat,
+    linear-gradient(var(--rc), var(--rc)) right 0 bottom 0 / 15% 15% no-repeat;
+}
+.u6-tuile:is([data-r='3'], [data-r='4']) > .u6-coins {
+  display: block;
+}
+/* Légendaire : le reflet est doré */
+.u6-tuile[data-r='4'] > .u6-reflet::before {
+  background: linear-gradient(90deg, transparent, rgba(255, 246, 216, 0.5), transparent);
+}
+
+/* étincelles (Légendaire) : deux carrés clairs qui clignotent tour à tour */
+.u6-tuile > .u6-etincelles {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.u6-tuile > .u6-etincelles::before,
+.u6-tuile > .u6-etincelles::after {
+  content: '';
+  position: absolute;
+  width: 0.3rem;
+  height: 0.3rem;
+  background: #fff6d8;
+  box-shadow: 0 0 0.4rem var(--rc);
+  opacity: 0;
+}
+.u6-tuile > .u6-etincelles::before { left: 8%; top: 10%; }
+.u6-tuile > .u6-etincelles::after { right: 6%; bottom: 12%; }
+.u6-tuile[data-r='4'] > .u6-etincelles { display: block; }
+.u6-tuile[data-r='4'] > .u6-etincelles::before { animation: u6-etincelle var(--u6-etincelles, 1.2s) steps(1, end) infinite; }
+.u6-tuile[data-r='4'] > .u6-etincelles::after { animation: u6-etincelle var(--u6-etincelles, 1.2s) steps(1, end) calc(var(--u6-etincelles, 1.2s) / -2) infinite; }
+@keyframes u6-etincelle {
+  0% { opacity: 1; }
+  40%, 100% { opacity: 0; }
+}
+
+/* DIVIN (6/6, ex-« Root », Femz 29/11 ; référence : docs/refonte/propositions/rarete-apercu.mp4 sur vs-propal) :
+   multicolore irisé, cadre OCTOGONAL double dont les deux anneaux irisés tournent en sens contraire (dégradé conique qui
+   tourne par transform, découpé en octogone par clip-path), fond irisé, deux reflets qui balaient, quatre triangles
+   irisés sur les quatre ANGLES, pointés vers le centre (retours de Femz du 29/11), halo arc-en-ciel qui tourne, étincelles. Aucun filter. Couches (z) : halo −2, anneau
+   extérieur 0 (.u6-irise), anneau intérieur + fond 1 (.u6-coins), icône 2, reflets 3 (.u6-reflet), losanges 5. */
+.u6-tuile[data-r='5'] {
+  --arc: conic-gradient(from 0deg, var(--u6-divin-0), var(--u6-divin-1), var(--u6-divin-2), var(--u6-divin-3), var(--u6-divin-4), var(--u6-divin-5));
+  box-shadow: none;
+  background: none;
+}
+.u6-tuile[data-r='5']::after {
+  /* lueur qui SUIT l'octogone (Femz, 29/11 : rien de carré autour) : un calque irisé découpé par un masque SVG en neuf
+     zones (comme le « glow v2 » de ui-pile.css) — trait flou d'octogone DANS le SVG, aucun filter CSS. Les coins du
+     masque portent les pans coupés exacts ; 28,75 % du calque (160 % de la case) = les 22 unités de bord du SVG. */
+  content: '';
+  inset: -30%;
+  clip-path: none;
+  box-shadow: none;
+  background: linear-gradient(135deg, var(--u6-divin-0), var(--u6-divin-1) 25%, var(--u6-divin-2) 50%, var(--u6-divin-3) 75%, var(--u6-divin-4));
+  -webkit-mask-box-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cdefs%3E%3Cfilter id='b' x='-50%25' y='-50%25' width='200%25' height='200%25'%3E%3CfeGaussianBlur stdDeviation='4'/%3E%3C/filter%3E%3C/defs%3E%3Cpolygon points='22,12 42,12 52,22 52,42 42,52 22,52 12,42 12,22' fill='none' stroke='white' stroke-width='6' opacity='.85' filter='url(%23b)'/%3E%3C/svg%3E") 22 fill / 28.75% stretch;
+  animation: u6-respire var(--u6-respire, 2s) ease-in-out infinite alternate;
+}
+/* halo arc-en-ciel */
+.u6-tuile[data-r='5'] > .u6-rayons {
+  display: block;
+  width: 175%;
+  height: 175%;
+  margin: -87.5% 0 0 -87.5%;
+  background: var(--arc);
+  opacity: 0.8;
+  -webkit-mask: radial-gradient(circle, #000 28%, transparent 66%);
+  mask: radial-gradient(circle, #000 28%, transparent 66%);
+  animation: u6-tourne var(--u6-divin-tour, 4s) linear infinite;
+}
+/* anneau extérieur irisé (octogone), filet sombre dessous */
+.u6-tuile > .u6-irise {
+  display: none;
+  position: absolute;
+  inset: -5%;
+  z-index: 0;
+  overflow: hidden;
+  clip-path: polygon(19% 0, calc(100% - 19%) 0, 100% 19%, 100% calc(100% - 19%), calc(100% - 19%) 100%, 19% 100%, 0 calc(100% - 19%), 0 19%);
+  pointer-events: none;
+}
+.u6-tuile > .u6-irise::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 160%;
+  height: 160%;
+  margin: -80% 0 0 -80%;
+  background: var(--arc, none);
+}
+.u6-tuile > .u6-irise::after {
+  content: '';
+  position: absolute;
+  inset: 4.5%;
+  clip-path: polygon(15.5% 0, calc(100% - 15.5%) 0, 100% 15.5%, 100% calc(100% - 15.5%), calc(100% - 15.5%) 100%, 15.5% 100%, 0 calc(100% - 15.5%), 0 15.5%);
+  background: #06080c;
+}
+.u6-tuile[data-r='5'] > .u6-irise { display: block; }
+.u6-tuile[data-r='5'] > .u6-irise::before { animation: u6-tourne var(--u6-divin-tour, 4s) linear infinite; }
+/* anneau intérieur irisé (tourne à l'envers) et fond irisé */
+.u6-tuile[data-r='5'] > .u6-coins {
+  display: block;
+  inset: 3%;
+  z-index: 1;
+  overflow: hidden;
+  clip-path: polygon(14% 0, calc(100% - 14%) 0, 100% 14%, 100% calc(100% - 14%), calc(100% - 14%) 100%, 14% 100%, 0 calc(100% - 14%), 0 14%);
+  background: none;
+}
+.u6-tuile[data-r='5'] > .u6-coins::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 160%;
+  height: 160%;
+  margin: -80% 0 0 -80%;
+  background: conic-gradient(from 40deg, var(--u6-divin-2), var(--u6-divin-4), var(--u6-divin-0), var(--u6-divin-1), var(--u6-divin-2));
+  animation: u6-tourne-envers calc(var(--u6-divin-tour, 4s) * 1.3) linear infinite;
+}
+.u6-tuile[data-r='5'] > .u6-coins::after {
+  content: '';
+  position: absolute;
+  inset: 3.5%;
+  clip-path: polygon(11.5% 0, calc(100% - 11.5%) 0, 100% 11.5%, 100% calc(100% - 11.5%), calc(100% - 11.5%) 100%, 11.5% 100%, 0 calc(100% - 11.5%), 0 11.5%);
+  background:
+    radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--u6-divin-2) 30%, transparent), transparent 70%),
+    linear-gradient(135deg, color-mix(in srgb, var(--u6-divin-0) 26%, #070910), color-mix(in srgb, var(--u6-divin-2) 24%, #070910) 50%, color-mix(in srgb, var(--u6-divin-3) 26%, #070910));
+}
+@keyframes u6-tourne-envers {
+  to { transform: rotate(-360deg); }
+}
+/* deux reflets qui balaient, dans l'octogone */
+.u6-tuile[data-r='5'] > .u6-reflet {
+  inset: 6.5%;
+  clip-path: polygon(11% 0, calc(100% - 11%) 0, 100% 11%, 100% calc(100% - 11%), calc(100% - 11%) 100%, 11% 100%, 0 calc(100% - 11%), 0 11%);
+}
+.u6-tuile[data-r='5'] > .u6-reflet::before {
+  width: 20%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), color-mix(in srgb, var(--u6-divin-3) 45%, transparent), transparent);
+  animation-duration: 1.8s;
+}
+.u6-tuile[data-r='5'] > .u6-reflet::after {
+  content: '';
+  position: absolute;
+  top: -30%;
+  bottom: -30%;
+  left: 0;
+  width: 9%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--u6-divin-2) 60%, transparent), transparent);
+  transform: translateX(-160%) skewX(-22deg);
+  animation: u6-reflet 1.8s ease-in-out -0.9s infinite;
+}
+/* quatre TRIANGLES irisés sur les angles (milieu des pans coupés), pointés vers le centre de la case, qui battent
+   doucement (retour de Femz du 29/11 : « des triangles qui pointent tous vers l'intérieur ») */
+.u6-tuile > .u6-losanges {
+  display: none;
+  position: absolute;
+  inset: -5%;
+  z-index: 5;
+  pointer-events: none;
+}
+.u6-tuile[data-r='5'] > .u6-losanges { display: block; }
+.u6-losanges > b {
+  --rot: 45deg;
+  position: absolute;
+  width: 15.5%; /* ≈ 17 % de la case (54 px pour 320 dans la maquette : Femz, 29/11) */
+  height: 15.5%;
+  margin: -7.75% 0 0 -7.75%;
+  clip-path: polygon(0 0, 100% 50%, 0 100%); /* pointe vers +x ; tournée vers le centre ; sa base est posée sur le pan coupé */
+  background: linear-gradient(135deg, var(--u6-divin-0), var(--u6-divin-2) 50%, var(--u6-divin-3));
+  transform: rotate(var(--rot));
+  animation: u6-triangle 1.6s ease-in-out infinite alternate;
+}
+.u6-losanges > b:nth-child(1) { left: 15%; top: 15%; --rot: 45deg; }
+.u6-losanges > b:nth-child(2) { left: 85%; top: 15%; --rot: 135deg; animation-delay: -0.4s; background: linear-gradient(135deg, var(--u6-divin-3), var(--u6-divin-4) 50%, var(--u6-divin-0)); }
+.u6-losanges > b:nth-child(3) { left: 85%; top: 85%; --rot: 225deg; animation-delay: -0.8s; background: linear-gradient(135deg, var(--u6-divin-1), var(--u6-divin-2) 50%, var(--u6-divin-4)); }
+.u6-losanges > b:nth-child(4) { left: 15%; top: 85%; --rot: 315deg; animation-delay: -1.2s; background: linear-gradient(135deg, var(--u6-divin-4), var(--u6-divin-0) 50%, var(--u6-divin-2)); }
+@keyframes u6-triangle {
+  from { transform: rotate(var(--rot)) scale(0.85); opacity: 0.8; }
+  to { transform: rotate(var(--rot)) scale(1.15); opacity: 1; }
+}
+/* étincelles RONDES, loin des angles (Femz, 29/11 : un carré près de l'angle se lisait comme un défaut) */
+.u6-tuile[data-r='5'] > .u6-etincelles { display: block; }
+.u6-tuile[data-r='5'] > .u6-etincelles::before,
+.u6-tuile[data-r='5'] > .u6-etincelles::after {
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 0.4rem var(--u6-divin-1);
+  animation: u6-etincelle var(--u6-etincelles, 1.2s) steps(1, end) infinite;
+}
+.u6-tuile[data-r='5'] > .u6-etincelles::before { left: 50%; top: 14%; right: auto; bottom: auto; margin-left: -0.15rem; }
+.u6-tuile[data-r='5'] > .u6-etincelles::after { right: 13%; top: 52%; left: auto; bottom: auto; }
+.u6-tuile[data-r='5'] > .u6-etincelles::after { animation-delay: calc(var(--u6-etincelles, 1.2s) / -2); }
+/* le nom d'une chose Divine : dégradé multicolore */
+.u6-arc {
+  display: inline-block;
+  background: linear-gradient(90deg, var(--u6-divin-0), var(--u6-divin-1), var(--u6-divin-2), var(--u6-divin-3), var(--u6-divin-4));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .u6-tuile::after,
+  .u6-tuile > .u6-rayons,
+  .u6-tuile > .u6-reflet::before,
+  .u6-tuile > .u6-etincelles::before,
+  .u6-tuile > .u6-etincelles::after,
+  .u6-tuile > .u6-irise::before,
+  .u6-tuile > .u6-coins::before,
+  .u6-tuile > .u6-reflet::after,
+  .u6-losanges > b {
+    animation: none !important;
+  }
+}
+
+/* texte à la couleur d'une rareté (nom, étiquette) */
+.u6-texte-r { color: var(--rc, #e9f0ec); }
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   2. COFFRE C — « surenchère ». Phase « monte » : la jauge (à gauche) s'allume palier par palier, le coffre (au centre)
+   sursaute, prend la couleur du palier, hésite ; éclat : flash, rayons qui tournent (palier rare), couvercle ouvert.
+   Phase « lots » : la jauge et le coffre s'effacent, les cartes arrivent face cachée (dos de la couleur du lot) et se
+   retournent une à une (la meilleure en dernier) ; puis « Tout prendre ». Tout est en position absolue dans l'écran
+   (80 × 45 rem), rien ne déborde : les cartes rétrécissent pour tenir à 6 (5 lots + l'évolution).
+   --------------------------------------------------------------------------------------------------------------------- */
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 55%, rgba(8, 14, 20, 0.62), rgba(4, 7, 10, 0.9) 70%);
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 > :is(.sr-chest-foot, .sr-chest-hint) {
+  display: none !important;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 > .sr-chest-head {
+  position: absolute;
+  left: 50%;
+  top: 2rem;
+  z-index: 6;
+  width: 60rem;
+  margin-left: -30rem;
+  padding: 0;
+  text-align: center;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-chest-path {
+  display: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-chest-head > h2 {
+  margin: 0;
+  font: 400 2.6rem/1.1 var(--sr-mono);
+  letter-spacing: 0.04em;
+  color: var(--rc-titre, #e9f0ec);
+  text-shadow: 0 0 1.2rem color-mix(in srgb, var(--rc-titre, #e9f0ec) 45%, transparent);
+  white-space: nowrap;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-chest-head > .sr-lead {
+  margin: 0.5rem 0 0;
+  font: 400 0.95rem/1.2 var(--sr-body, var(--sr-mono));
+  color: #c9d6cf;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-chest-head > .sr-pending {
+  margin: 0.3rem 0 0;
+  font-size: 0.8rem;
+  color: #8ea69a;
+}
+
+/* la scène (sous les cartes) */
+.sr-chest.sr-u6 > .u6-coffre {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  --rc: var(--u6-r0);
+}
+.sr-chest:not(.sr-u6) > .u6-coffre,
+.sr-chest:not(.sr-u6) .u6-dos,
+.sr-chest:not(.sr-u6) .u6-lot-tuile,
+.sr-chest:not(.sr-u6) > .u6-coffre-prendre {
+  display: none;
+}
+
+.u6-coffre > .u6-jauge {
+  position: absolute;
+  left: 7rem;
+  top: 13rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  transition: opacity 0.3s ease-out, transform 0.3s ease-out;
+}
+.u6-jauge > .u6-jauge-l {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  height: 2.3rem;
+  font: 400 0.95rem/1 var(--sr-mono);
+  letter-spacing: 0.08em;
+  color: rgba(233, 240, 236, 0.32);
+  white-space: nowrap;
+}
+.u6-jauge-l > .u6-jauge-case {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  box-shadow: inset 0 0 0 0.125rem rgba(233, 240, 236, 0.3);
+}
+.u6-jauge > .u6-jauge-l.u6-on {
+  color: var(--rc);
+}
+.u6-jauge > .u6-jauge-l.u6-on > .u6-jauge-case {
+  background: var(--rc);
+  box-shadow: 0 0 0.6rem color-mix(in srgb, var(--rc) 70%, transparent);
+}
+.u6-jauge > .u6-jauge-l.u6-ici {
+  transform: translateX(0.5rem);
+}
+.u6-jauge > .u6-jauge-l.u6-hesite {
+  color: var(--rc);
+}
+.u6-jauge > .u6-jauge-l.u6-hesite > .u6-jauge-case {
+  background: color-mix(in srgb, var(--rc) 70%, transparent);
+}
+
+.u6-coffre > .u6-coffre-centre {
+  position: absolute;
+  left: 50%;
+  top: 55%;
+  width: 18rem;
+  height: 18rem;
+  margin: -9rem 0 0 -9rem;
+  transition: opacity 0.35s ease-out, transform 0.35s ease-out;
+}
+.u6-coffre-centre > .u6-coffre-img {
+  position: absolute;
+  /* § E6.COFFRE2 : décalage (left / top, en % de la boîte) qui met le coffre fermé au centre du cercle ; fixe pendant
+     l'ouverture (posé une fois par tirage), jamais animé */
+  left: var(--u6-coffre-dx, 0);
+  top: var(--u6-coffre-dy, 0);
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: auto;
+}
+.u6-coffre.u6-saut-a > .u6-coffre-centre > .u6-coffre-img { animation: u6-saut-a 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.3); }
+.u6-coffre.u6-saut-b > .u6-coffre-centre > .u6-coffre-img { animation: u6-saut-b 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.3); }
+@keyframes u6-saut-a { 0% { transform: translateY(0) scale(1); } 40% { transform: translateY(-0.9rem) scale(1.06); } 100% { transform: none; } }
+@keyframes u6-saut-b { 0% { transform: translateY(0) scale(1); } 40% { transform: translateY(-0.9rem) scale(1.06); } 100% { transform: none; } }
+
+/* anneau : un cercle de la couleur du palier, qui grandit avec lui */
+.u6-coffre-centre > .u6-coffre-anneau {
+  position: absolute;
+  inset: 0.5rem;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 0.125rem color-mix(in srgb, var(--rc) 55%, transparent), 0 0 2.2rem color-mix(in srgb, var(--rc) 40%, transparent);
+  background: radial-gradient(circle, color-mix(in srgb, var(--rc) 22%, transparent), transparent 70%);
+}
+/* rayons du palier rare (Épique, Légendaire, Divin) : grand disque de rayons qui tourne derrière tout */
+.u6-coffre-centre > .u6-coffre-rayons {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 70rem;
+  height: 70rem;
+  margin: -35rem 0 0 -35rem;
+  opacity: 0;
+  background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--rc) 30%, transparent) 0deg 6deg, transparent 6deg 18deg);
+  -webkit-mask: radial-gradient(circle, #000 8%, transparent 62%);
+  mask: radial-gradient(circle, #000 8%, transparent 62%);
+  transition: opacity 0.5s ease-out;
+}
+.sr-chest.u6-rare .u6-coffre-rayons {
+  opacity: 1;
+  animation: u6-tourne 14s linear infinite;
+}
+/* flash de l'éclat (classe alternée : l'animation repart) */
+.u6-coffre > .u6-coffre-flash {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 55%, #ffffff, color-mix(in srgb, var(--rc) 70%, transparent) 30%, transparent 75%);
+}
+.sr-chest.u6-eclat-a .u6-coffre-flash { animation: u6-flash-a 0.6s ease-out; }
+.sr-chest.u6-eclat-b .u6-coffre-flash { animation: u6-flash-b 0.6s ease-out; }
+.sr-chest.u6-rare.u6-eclat-a .u6-coffre-flash { animation: u6-flash-rare-a 0.75s ease-out; }
+.sr-chest.u6-rare.u6-eclat-b .u6-coffre-flash { animation: u6-flash-rare-b 0.75s ease-out; }
+@keyframes u6-flash-a { 0% { opacity: 0; } 15% { opacity: 0.35; } 100% { opacity: 0; } }
+@keyframes u6-flash-b { 0% { opacity: 0; } 15% { opacity: 0.35; } 100% { opacity: 0; } }
+@keyframes u6-flash-rare-a { 0% { opacity: 0; } 12% { opacity: 0.9; } 100% { opacity: 0; } }
+@keyframes u6-flash-rare-b { 0% { opacity: 0; } 12% { opacity: 0.9; } 100% { opacity: 0; } }
+
+/* phase des lots : la jauge et le coffre s'effacent ; les rayons restent derrière les cartes */
+.sr-chest.u6-phase-lots .u6-jauge {
+  opacity: 0;
+  transform: translateX(-2rem);
+}
+.sr-chest.u6-phase-lots .u6-coffre-centre {
+  transform: scale(0.6);
+}
+.sr-chest.u6-phase-lots .u6-coffre-centre > :is(.u6-coffre-img, .u6-coffre-anneau) {
+  opacity: 0;
+  transition: opacity 0.3s ease-out;
+}
+
+/* les cartes de lot */
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 > .sr-lots {
+  position: absolute;
+  left: 2rem;
+  right: 2rem;
+  top: 8.6rem;
+  z-index: 4;
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  gap: 1rem;
+  height: 27.4rem;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease-out;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6.u6-phase-lots > .sr-lots {
+  opacity: 1;
+  pointer-events: auto;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-lots > .sr-lot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 0 1 14rem;
+  min-width: 0;
+  width: auto;
+  height: 100%;
+  margin: 0;
+  padding: 1.4rem 0.9rem 1.2rem;
+  gap: 0.45rem;
+  overflow: hidden;
+  text-align: center;
+  animation: none;
+  transform: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-lot > :is(.sr-lot-reel, .sr-lot-rarity, .sr-card-top) {
+  display: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-lot > .sr-lot-tag {
+  order: 0;
+  max-width: 100%;
+  margin: 0;
+  font: 400 0.75rem/1.2 var(--sr-mono);
+  letter-spacing: 0.1em;
+  color: var(--c);
+  overflow-wrap: anywhere;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-lot > .u6-lot-tuile {
+  width: 5.2rem;
+  height: 5.2rem;
+  margin: 0.35rem 0 0.2rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-lot > .sr-card-name {
+  max-width: 100%;
+  margin: 0;
+  font: 400 1.15rem/1.15 var(--sr-mono);
+  color: #e9f0ec;
+  overflow-wrap: anywhere;
+}
+/* le texte du lot : défile DANS la carte s'il est trop long (barre visible), jamais hors du cadre */
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-lot > .sr-card-desc {
+  display: block;
+  align-self: stretch;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden auto;
+  font-size: 0.8rem;
+  line-height: 1.3;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-lot > .sr-lot-lines {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden auto;
+  font-size: 0.78rem;
+  line-height: 1.3;
+}
+
+/* le dos : face cachée, de la couleur du lot, avant de se retourner */
+.sr-chest.sr-u6 .sr-lot > .u6-dos {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  clip-path: polygon(var(--b, 0.9rem) 0, 100% 0, 100% calc(100% - var(--b, 0.9rem)), calc(100% - var(--b, 0.9rem)) 100%, 0 100%, 0 var(--b, 0.9rem));
+  background:
+    repeating-linear-gradient(45deg, color-mix(in srgb, var(--rc) 14%, transparent) 0 0.35rem, transparent 0.35rem 0.9rem),
+    linear-gradient(160deg, color-mix(in srgb, var(--rc) 40%, #0b1118) 0%, #0b1118 75%);
+  box-shadow: inset 0 0 0 0.1875rem var(--rc);
+}
+.sr-lot > .u6-dos > .u6-dos-motif {
+  width: 4.5rem;
+  height: 4.5rem;
+  box-shadow: inset 0 0 0 0.1875rem color-mix(in srgb, var(--rc) 80%, transparent), 0 0 1.4rem color-mix(in srgb, var(--rc) 50%, transparent);
+  transform: rotate(45deg);
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-lots > .sr-lot.u6-retourne {
+  animation: u6-retourne var(--u6-retourne, 0.36s) ease-in-out both;
+}
+.sr-chest.sr-u6 .sr-lot.u6-retourne > .u6-dos {
+  animation: u6-dos-part var(--u6-retourne, 0.36s) steps(1, end) both;
+}
+@keyframes u6-retourne {
+  0% { transform: scaleX(1); }
+  50% { transform: scaleX(0.02); }
+  100% { transform: scaleX(1); }
+}
+@keyframes u6-dos-part {
+  0% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+/* « Tout prendre » : le seul jaune de l'écran, quand les cartes sont retournées */
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 > .u6-coffre-prendre {
+  position: absolute;
+  left: 50%;
+  top: 37.6rem;
+  z-index: 7;
+  min-width: 14rem;
+  height: 3rem;
+  margin-left: -7rem;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease-out;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6.u6-pret > .u6-coffre-prendre {
+  opacity: 1;
+  pointer-events: auto;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 > :is(.sr-chest-vox, .sr-chest-frags) {
+  z-index: 5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sr-chest.u6-rare .u6-coffre-rayons,
+  .u6-coffre-img,
+  .sr-chest.sr-u6 .sr-lot.u6-retourne,
+  .sr-chest .u6-coffre-flash {
+    animation: none !important;
+  }
+}
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   3. CARTES DE NIVEAU B — modules en forme de puce autour de l'agent (centre de l'écran), reliés à son socle par des
+   pistes de circuit (SVG en rem : viewBox de 80 × 45 centré). Le module visé : broches, piste et nom en jaune (le seul
+   jaune). Sous l'agent, la boîte de détail du module visé. Places en rem depuis le centre : UI_U6.cartes.places.
+   --------------------------------------------------------------------------------------------------------------------- */
+:root[data-sr-theme='carte-mere'] .sr-levelup.sr-u6 {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  background: radial-gradient(ellipse 60% 55% at 50% 50%, rgba(4, 8, 12, 0.18), rgba(4, 8, 12, 0.72) 75%);
+}
+:root[data-sr-theme='carte-mere'] .sr-levelup.sr-u6 > .sr-levelup-head {
+  position: absolute;
+  left: 50%;
+  top: 1.4rem;
+  z-index: 3;
+  width: 56rem;
+  margin-left: -28rem;
+  padding: 0;
+  text-align: center;
+}
+:root[data-sr-theme='carte-mere'] .sr-levelup.sr-u6 > .sr-levelup-head > h2 {
+  margin: 0;
+  font: 400 2.8rem/1.05 var(--sr-mono);
+  white-space: nowrap;
+}
+:root[data-sr-theme='carte-mere'] .sr-levelup.sr-u6 > .sr-levelup-head > .sr-lead {
+  margin: 0.35rem 0 0;
+  font: 400 0.95rem/1.2 var(--sr-body, var(--sr-mono));
+  letter-spacing: 0;
+  text-transform: none;
+  color: #c9d6cf;
+}
+:root[data-sr-theme='carte-mere'] .sr-levelup.sr-u6 > .sr-levelup-head > .sr-pending {
+  margin: 0.2rem 0 0;
+  font-size: 0.8rem;
+}
+.sr-levelup:not(.sr-u6) > :is(.u6-pistes, .u6-detail),
+.sr-levelup:not(.sr-u6) .u6-puce,
+.sr-levelup:not(.sr-u6) .u6-module-niv {
+  display: none;
+}
+
+/* pistes */
+.sr-levelup.sr-u6 > .u6-pistes {
+  position: absolute;
+  left: calc(50% - 40rem);
+  top: calc(50% - 22.5rem);
+  z-index: 1;
+  width: 80rem;
+  height: 45rem;
+  overflow: visible;
+  pointer-events: none;
+}
+.u6-pistes > .u6-piste {
+  fill: none;
+  stroke: var(--mc, #5cf07a);
+  stroke-width: 0.16;
+  stroke-linejoin: miter;
+  opacity: 0.75;
+}
+.u6-pistes > .u6-piste.u6-vise {
+  stroke: #f4f050;
+  stroke-width: 0.22;
+  opacity: 1;
+}
+.u6-pistes > .u6-socle {
+  fill: rgba(5, 9, 13, 0.25);
+  stroke: #5ae0ff;
+  stroke-width: 0.14;
+  stroke-dasharray: 0.5 0.35;
+}
+
+/* modules (les boutons .sr-card) */
+:root[data-sr-theme='carte-mere'] .sr-levelup.sr-u6 > .sr-cards {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: block;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-levelup.sr-u6 .sr-cards > .sr-card {
+  --c: var(--mc, #5cf07a);
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 13rem;
+  height: auto;
+  min-height: 0;
+  margin: -4.4rem 0 0 -6.5rem; /* le centre de la puce est au point de sa place */
+  padding: 0;
+  gap: 0.15rem;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  clip-path: none;
+  transform: none;
+  text-align: center;
+  pointer-events: auto;
+  cursor: pointer;
+  animation: u6-module-entre 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
+}
+@keyframes u6-module-entre {
+  from { opacity: 0; transform: scale(0.85); }
+}
+:root[data-sr-theme='carte-mere'] .sr-levelup.sr-u6 .sr-cards > .sr-card::before,
+:root[data-sr-theme='carte-mere'] .sr-levelup.sr-u6 .sr-cards > .sr-card::after {
+  content: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-levelup.sr-u6 .sr-card > :is(.sr-card-top, .sr-card-tag, .sr-card-desc, .sr-card-fuse, .sr-lot-rarity, .sr-card-stacks) {
+  display: none;
+}
+.sr-levelup.sr-u6 .sr-card > .u6-puce {
+  position: relative;
+  display: block;
+  width: 7.2rem;
+  height: 7.2rem;
+  margin: 0.8rem 0 0.75rem;
+}
+/* broches : une rangée en haut, une en bas */
+.sr-levelup.sr-u6 .sr-card > .u6-puce::before,
+.sr-levelup.sr-u6 .sr-card > .u6-puce::after {
+  content: '';
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  height: 0.55rem;
+  background: repeating-linear-gradient(90deg, var(--mc, #5cf07a) 0 0.55rem, transparent 0.55rem 1.05rem);
+}
+.sr-levelup.sr-u6 .sr-card > .u6-puce::before { top: -0.75rem; }
+.sr-levelup.sr-u6 .sr-card > .u6-puce::after { bottom: -0.75rem; }
+.sr-levelup.sr-u6 .sr-card > .u6-puce > .u6-tuile {
+  width: 100%;
+  height: 100%;
+}
+.sr-levelup.sr-u6 .sr-card > .u6-puce > .u6-tuile[data-r='-1'] {
+  --rc: var(--mc, #5cf07a);
+  --cadre: 0.25rem;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--mc, #5cf07a) 14%, #0b1116) 0%, #070b10 100%);
+}
+:root[data-sr-theme='carte-mere'] .sr-levelup.sr-u6 .sr-card > .sr-card-name {
+  max-width: 100%;
+  margin: 0;
+  font: 400 1.2rem/1.1 var(--sr-mono);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: #e9f0ec;
+  text-shadow: 0 0.1rem 0.5rem rgba(0, 0, 0, 0.9);
+  overflow-wrap: anywhere;
+}
+.sr-levelup.sr-u6 .sr-card > .u6-module-niv {
+  font: 400 0.95rem/1.15 var(--sr-mono);
+  color: var(--mc, #5cf07a);
+  text-shadow: 0 0.1rem 0.5rem rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+}
+.sr-levelup.sr-u6 .sr-card > .u6-module-niv.u6-neuf { color: #5ae0ff; }
+.sr-levelup.sr-u6 .sr-card > .u6-module-niv.u6-max { color: var(--u6-r4); }
+/* module visé : broches et nom en jaune, un filet jaune autour de la puce */
+.sr-levelup.sr-u6 .sr-card.u6-vise > .u6-puce::before,
+.sr-levelup.sr-u6 .sr-card.u6-vise > .u6-puce::after {
+  background: repeating-linear-gradient(90deg, #f4f050 0 0.55rem, transparent 0.55rem 1.05rem);
+}
+.sr-levelup.sr-u6 .sr-card.u6-vise > .u6-puce {
+  outline: 0.15rem solid #f4f050;
+  outline-offset: 0.3rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-levelup.sr-u6 .sr-card.u6-vise > .sr-card-name {
+  color: #f4f050;
+}
+:root[data-sr-theme='carte-mere'] .sr-levelup.sr-u6.sr-bannir .sr-cards > .sr-card {
+  --mc: #ff4b5c;
+}
+
+/* détail du module visé, sous l'agent */
+.sr-levelup.sr-u6 > .u6-detail {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 7.5rem);
+  bottom: 1.4rem;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  width: 30rem;
+  margin-left: -15rem;
+  padding: 0.9rem 1.2rem;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: rgba(6, 10, 14, 0.9);
+  box-shadow: inset 0 0 0 0.0625rem rgba(233, 240, 236, 0.16);
+}
+.u6-detail > .u6-detail-tag {
+  margin: 0;
+  font: 400 0.7rem/1.2 var(--sr-mono);
+  letter-spacing: 0.14em;
+  color: #8ea69a;
+}
+.u6-detail > .u6-detail-titre {
+  margin: 0.2rem 0 0.4rem;
+  font: 400 1.25rem/1.15 var(--sr-mono);
+  color: #e9f0ec;
+  overflow-wrap: anywhere;
+}
+.u6-detail > .u6-detail-desc {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+  font-size: 0.9rem;
+  line-height: 1.35;
+  color: #c9d6cf;
+  text-align: left;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-sr-theme='carte-mere'] .sr-levelup.sr-u6 .sr-cards > .sr-card { animation: none; }
+}
+
+/* barres de défilement VISIBLES (Chromium / Electron sur macOS cache les barres « fines » tant qu'on ne défile pas) :
+   tout contenu U6 qui défile dans son cadre montre sa barre */
+/* barres de défilement dessinées (Chromium / Electron) */
+.sr-u6 :is(.u6-detail-desc, .sr-card-desc, .sr-lot-lines, .u6-defile)::-webkit-scrollbar { width: 0.375rem; height: 0.375rem; }
+.sr-u6 :is(.u6-detail-desc, .sr-card-desc, .sr-lot-lines, .u6-defile)::-webkit-scrollbar-track { background: rgba(116, 224, 154, 0.12); }
+.sr-u6 :is(.u6-detail-desc, .sr-card-desc, .sr-lot-lines, .u6-defile)::-webkit-scrollbar-thumb { background: rgba(116, 224, 154, 0.7); }
+
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   4. DÉCRYPTAGE A — étal en liste (façon VS) : à gauche le titre, la vague suivante, l'arsenal (cases : l'arme se
+   choisit AU CLIC, case enfoncée — retour de Femz du 29/11, inchangé) et « J'ai fini » ; à droite une LIGNE par arme
+   (case de rareté, nom, « Niv. a → b », le 1er gain, le prix à droite), puis le détail de l'arme choisie en bas : ses
+   gains (une stat par ligne) et ses lignes d'achat (niveau suivant, puis les stats isolées). Les .sr-wcard deviennent des
+   lignes (position static) : le texte et les lignes d'achat de la ligne choisie se posent dans le cadre du bas, en
+   position absolue dans la colonne. Un seul jaune : la ligne choisie (et le focus clavier).
+   --------------------------------------------------------------------------------------------------------------------- */
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 > .sr-shop-head {
+  position: absolute;
+  left: 4rem;
+  right: 4rem;
+  top: 2rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 0;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 > .sr-shop-head > div:first-child {
+  width: 21rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-head h2 {
+  font-size: 2.6rem;
+  line-height: 1.05;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-explique {
+  margin: 0.3rem 0 0;
+  font-size: 0.78rem;
+  line-height: 1.3;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 > .sr-shop-corps {
+  display: block;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-col-g {
+  position: absolute;
+  left: 4rem;
+  top: 14rem;
+  width: 21rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-cases {
+  grid-template-columns: repeat(3, 5.6rem);
+  grid-auto-rows: 5.6rem;
+  gap: 0.6rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-case > .sr-ic {
+  width: 3.3rem;
+  height: 3.3rem;
+  font-size: 3.3rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-col-d {
+  position: absolute;
+  left: 28rem;
+  right: 4rem;
+  top: 6.5rem;
+  bottom: 1.5rem;
+  display: block;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-col-d > .sr-shop-etiq {
+  height: 1.4rem;
+  margin: 0;
+}
+/* la liste */
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  height: auto;
+  max-height: 20.7rem;
+  padding: 0;
+  overflow: hidden auto;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-grid > .sr-wcard,
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-grid > .sr-wcard.sr-wcard-sel {
+  --c: #c3cbd6;
+  position: static;
+  isolation: auto;
+  display: grid;
+  grid-template-columns: 2.6rem minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 1rem;
+  flex: none;
+  height: 3.2rem;
+  min-height: 0;
+  margin: 0;
+  padding: 0 1.1rem 0 0.8rem;
+  box-sizing: border-box;
+  background: rgba(233, 240, 236, 0.035);
+  box-shadow: inset 0 0 0 0.0625rem rgba(233, 240, 236, 0.14);
+  clip-path: none;
+  border-radius: 0;
+  transform: none;
+  animation: none;
+  cursor: pointer;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-grid > .sr-wcard::before,
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-grid > .sr-wcard::after {
+  content: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-grid > .sr-wcard:hover {
+  background: rgba(233, 240, 236, 0.07);
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-grid > .sr-wcard.sr-wcard-sel {
+  background: linear-gradient(90deg, rgba(244, 240, 80, 0.14), rgba(244, 240, 80, 0.03));
+  box-shadow: inset 0 0 0 0.125rem #f4f050;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-grid > .sr-wcard.u6-max:not(.sr-wcard-sel) {
+  opacity: 0.6;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-wcard > :is(.sr-wcard-head, .sr-wdesc, .sr-wdetail) {
+  display: none;
+}
+.sr-shop:not(.sr-u6) :is(.u6-ligne-tuile, .u6-ligne-txt, .u6-ligne-prix, .u6-shop-detail) {
+  display: none;
+}
+.sr-shop.sr-u6 .sr-wcard > .u6-ligne-tuile {
+  width: 2.6rem;
+  height: 2.6rem;
+}
+.sr-shop.sr-u6 .u6-ligne-txt {
+  min-width: 0;
+}
+.sr-shop.sr-u6 .u6-ligne-haut {
+  display: flex;
+  align-items: baseline;
+  gap: 0.7rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+.sr-shop.sr-u6 .u6-ligne-nom {
+  font: 400 1.15rem/1.15 var(--sr-mono);
+  color: #e9f0ec;
+}
+.sr-shop.sr-u6 .u6-ligne-niv {
+  font: 400 0.8rem/1 var(--sr-mono);
+  color: #74e09a;
+}
+.sr-shop.sr-u6 .u6-ligne-tag {
+  font: 400 0.7rem/1 var(--sr-mono);
+  letter-spacing: 0.08em;
+  color: var(--u6-r4);
+}
+.sr-shop.sr-u6 .u6-ligne-gain {
+  margin-top: 0.15rem;
+  font-size: 0.78rem;
+  line-height: 1.25;
+  color: #c9d6cf;
+  white-space: nowrap;
+}
+.sr-shop.sr-u6 .u6-ligne-prix {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font: 400 1.25rem/1 var(--sr-mono);
+  color: #f4f050;
+  fill: #f4f050;
+  white-space: nowrap;
+}
+.sr-shop.sr-u6 .u6-ligne-prix > .sr-ic {
+  width: 1rem;
+  height: 1rem;
+  color: #5ae0ff;
+  fill: #5ae0ff;
+}
+.sr-shop.sr-u6 .u6-ligne-prix.u6-pauvre {
+  color: #5d6b66;
+  fill: #5d6b66;
+}
+/* le cadre du bas et ce qui s'y pose (le texte et les lignes d'achat de la ligne choisie) */
+.sr-shop.sr-u6 .u6-shop-detail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 14rem;
+  background: rgba(6, 10, 14, 0.88);
+  box-shadow: inset 0 0 0 0.0625rem rgba(233, 240, 236, 0.16);
+  pointer-events: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-wcard:not(.sr-wcard-sel) > :is(.sr-wchoix, .sr-wlignes) {
+  display: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-wcard.sr-wcard-sel > .sr-wchoix {
+  position: absolute;
+  left: 1.2rem;
+  bottom: 1rem;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  width: 15.5rem;
+  height: 12rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden auto;
+  cursor: default;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-wcard.sr-wcard-sel > .sr-wlignes {
+  position: absolute;
+  left: 18rem;
+  right: 1.2rem;
+  bottom: 1rem;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0.25rem;
+  height: 12rem;
+  margin: 0;
+  overflow: hidden auto;
+  cursor: default;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-wcard .sr-wlignes .sr-stat {
+  flex: none;
+  min-height: 1.75rem;
+}
+/* « J'ai fini » : en bas à gauche, cadre blanc ; jaune seulement au focus clavier (un seul jaune : la ligne choisie) */
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 > .sr-shop-foot {
+  position: absolute;
+  left: 4rem;
+  bottom: 1.5rem;
+  width: 21rem;
+  margin: 0;
+  padding: 0;
+  justify-content: flex-start;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 > .sr-shop-foot > .sr-lead:empty {
+  display: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 > .sr-shop-foot > .sr-btn.sr-primary:not(.sr-focus):not(:hover) {
+  background: transparent;
+  box-shadow: inset 0 0 0 0.125rem #e9f0ec;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 > .sr-shop-foot > .sr-btn.sr-primary:not(.sr-focus):not(:hover) .sr-btn-label {
+  color: #e9f0ec;
+}
+/* barres de défilement dessinées (Chromium / Electron) */
+.sr-shop.sr-u6 :is(.sr-shop-grid, .sr-wchoix, .sr-wlignes)::-webkit-scrollbar { width: 0.375rem; }
+.sr-shop.sr-u6 :is(.sr-shop-grid, .sr-wchoix, .sr-wlignes)::-webkit-scrollbar-track { background: rgba(116, 224, 154, 0.12); }
+.sr-shop.sr-u6 :is(.sr-shop-grid, .sr-wchoix, .sr-wlignes)::-webkit-scrollbar-thumb { background: rgba(116, 224, 154, 0.7); }
+
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   5. ÉCRAN DE FIN A — rapport façon VS. Deux colonnes : à gauche le surtitre, le titre (Victoire / Défaite), l'agent et
+   les stats (une par ligne), puis la cause ou les lignes de la victoire ; à droite le tableau d'arsenal (un nombre FIXE
+   de lignes, UI_U6.fin.lignes, défile sur le côté avec une barre VISIBLE), les passifs, les Pixelz et les boutons.
+   Le panneau ne déborde JAMAIS de l'écran (retour de Femz du 29/11) : tout est dans des boîtes à hauteur bornée.
+   --------------------------------------------------------------------------------------------------------------------- */
+.sr-gameover:not(.sr-u6) :is(.u6-fin-kicker, .u6-fin-portrait, .u6-fin-stats, .u6-fin-arsenal, .u6-fin-passifs),
+.sr-gameover:not(.sr-u6) .sr-bilan-niv {
+  display: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 30% 40%, rgba(5, 9, 13, 0.78), rgba(3, 6, 9, 0.94) 75%);
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 > .sr-panel {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  clip-path: none;
+  border: 0;
+  animation: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 > .sr-panel::before,
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 > .sr-panel::after {
+  content: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 > .sr-panel > .sr-cells {
+  display: none;
+}
+/* colonne de gauche */
+.sr-gameover.sr-u6 .u6-fin-g {
+  position: absolute;
+  left: 3.5rem;
+  top: 2.2rem;
+  bottom: 1.5rem;
+  width: 24rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-height: 0;
+  overflow: hidden;
+}
+.sr-gameover.sr-u6 .u6-fin-kicker {
+  margin: 0;
+  font: 400 0.95rem/1.2 var(--sr-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #8ea69a;
+}
+.sr-gameover.sr-u6.sr-over-victoire .u6-fin-kicker {
+  color: #74e09a;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .u6-fin-g > h2 {
+  margin: -0.4rem 0 0.4rem;
+  padding: 0;
+  font: 400 3.6rem/1 var(--sr-mono);
+  letter-spacing: 0.02em;
+  color: #e9f0ec;
+  text-align: left;
+  white-space: nowrap;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6.sr-over-victoire .u6-fin-g > h2 {
+  color: #74e09a;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .u6-fin-g > h2::before,
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .u6-fin-g > h2::after {
+  content: none;
+}
+.sr-gameover.sr-u6 .u6-fin-agent {
+  display: flex;
+  gap: 1.1rem;
+  flex: none;
+}
+.sr-gameover.sr-u6 .u6-fin-portrait {
+  flex: none;
+  width: 7.5rem;
+  height: 10.7rem;
+  object-fit: cover;
+  object-position: 50% 30%;
+  image-rendering: pixelated;
+  box-shadow: inset 0 0 0 0.0625rem rgba(233, 240, 236, 0.16);
+}
+.sr-gameover.sr-u6 .u6-fin-stats {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.sr-gameover.sr-u6 .u6-fin-stat {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.8rem;
+  height: 2.14rem;
+  padding-top: 0.45rem;
+  box-sizing: border-box;
+  border-bottom: 0.0625rem solid rgba(233, 240, 236, 0.12);
+  font: 400 0.95rem/1.2 var(--sr-body, var(--sr-mono));
+  color: #c9d6cf;
+  white-space: nowrap;
+}
+.sr-gameover.sr-u6 .u6-fin-stat-val {
+  font: 400 1.15rem/1.1 var(--sr-mono);
+  color: #e9f0ec;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .u6-fin-g > :is(.sr-over-flag, .sr-over-vict, .sr-over-cause, .sr-over-best) {
+  flex: none;
+  max-width: 100%;
+  margin: 0;
+  text-align: left;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .u6-fin-g > .sr-over-cause {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+}
+/* colonne de droite */
+.sr-gameover.sr-u6 .u6-fin-d {
+  position: absolute;
+  left: 30.5rem;
+  right: 3.5rem;
+  top: 2.2rem;
+  bottom: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  min-height: 0;
+}
+.sr-gameover.sr-u6 .u6-fin-etiq {
+  margin: 0;
+  font: 400 0.95rem/1.2 var(--sr-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #8ea69a;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  flex: 0 1 auto;
+  min-height: 0;
+  margin: 0;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-bloc {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-armes > :is(.sr-bilan-chemin, .sr-bilan-titre) {
+  display: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-ligne {
+  grid-template-columns: 2.1rem minmax(0, 1fr) 5.6rem 6.4rem 4.6rem 8.8rem;
+  gap: 0.9rem;
+  height: 2.5rem;
+  padding: 0 0.8rem;
+  font: 400 1rem/1 var(--sr-mono);
+  background: rgba(233, 240, 236, 0.03);
+  box-shadow: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-ligne + .sr-bilan-ligne {
+  margin-top: 0.15rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-tete {
+  height: 1.6rem;
+  font-size: 0.72rem;
+  background: none;
+  border-bottom: 0;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-ic {
+  width: 2.1rem;
+  height: 2.1rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-niv {
+  text-align: right;
+  color: #74e09a;
+  white-space: nowrap;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-tete .sr-bilan-niv {
+  color: inherit;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-ligne.sr-bilan-best {
+  background: rgba(233, 240, 236, 0.07);
+  box-shadow: inset 0.2rem 0 0 rgba(233, 240, 236, 0.6);
+}
+/* une arme évoluée porte le signe Légendaire (rareté A) */
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-ligne.u6-evoluee {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--u6-r4) 30%, transparent), color-mix(in srgb, var(--u6-r4) 10%, transparent));
+  box-shadow: inset 0.25rem 0 0 var(--u6-r4);
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-ligne.u6-evoluee .sr-bilan-niv {
+  color: var(--u6-r4);
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-liste {
+  flex: none;
+  max-height: calc(var(--u6-fin-lignes, 5) * 2.65rem);
+  padding: 0;
+  overflow: hidden auto;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-liste.sr-defile {
+  padding-right: 0.5rem;
+}
+/* passifs */
+.sr-gameover.sr-u6 .u6-fin-passifs {
+  flex: none;
+}
+.sr-gameover.sr-u6 .u6-fin-rangee {
+  display: flex;
+  gap: 0.6rem;
+  margin-top: 0.45rem;
+  height: 3.6rem;
+}
+.sr-gameover.sr-u6 .u6-fin-passif {
+  width: 3.6rem;
+  height: 3.6rem;
+}
+.sr-gameover.sr-u6 .u6-fin-passif-n {
+  position: absolute;
+  right: 0.25rem;
+  bottom: 0.15rem;
+  z-index: 5;
+  font: 400 0.8rem/1 var(--sr-mono);
+  color: #f4f050;
+  text-shadow: 0 0 0.3rem #000, 0 0 0.15rem #000;
+}
+.sr-gameover.sr-u6 .u6-fin-aucun {
+  margin: 0.45rem 0 0;
+  font-size: 0.85rem;
+  color: #8ea69a;
+}
+/* Pixelz : deux colonnes (gain, solde, record | barème), hauteur bornée, défile dedans */
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-cycles {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-auto-rows: min-content;
+  column-gap: 1.6rem;
+  row-gap: 0.15rem;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 10rem;
+  padding: 0.8rem 1.1rem;
+  overflow: hidden auto;
+  background: rgba(6, 10, 14, 0.7);
+  box-shadow: inset 0 0 0 0.0625rem rgba(233, 240, 236, 0.16);
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-cycles > .sr-bilan-titre { grid-column: 1; grid-row: 1; margin: 0; }
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-cycles > .sr-bilan-gain { grid-column: 1; grid-row: 2; }
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-cycles > .sr-bilan-solde { grid-column: 1; grid-row: 3; }
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-cycles > .sr-bilan-record { grid-column: 1; grid-row: 4; }
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-cycles > .sr-bilan-bareme:nth-child(2) { grid-column: 2; grid-row: 1; }
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-cycles > .sr-bilan-bareme:nth-child(3) { grid-column: 2; grid-row: 2; }
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-cycles > .sr-bilan-bareme:nth-child(4) { grid-column: 2; grid-row: 3; }
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-cycles > .sr-bilan-bareme:nth-child(5) { grid-column: 2; grid-row: 4; }
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-cycles > .sr-bilan-succes { grid-column: 1 / -1; grid-row: 5; margin-top: 0.4rem; }
+/* boutons : en bas de la colonne */
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .u6-fin-d > .sr-btn-row {
+  flex: none;
+  justify-content: flex-start;
+  margin: auto 0 0;
+  padding: 0;
+}
+/* barres de défilement dessinées (Chromium / Electron) */
+.sr-gameover.sr-u6 :is(.sr-bilan-liste, .sr-bilan-cycles, .sr-over-cause)::-webkit-scrollbar { width: 0.375rem; }
+.sr-gameover.sr-u6 :is(.sr-bilan-liste, .sr-bilan-cycles, .sr-over-cause)::-webkit-scrollbar-track { background: rgba(116, 224, 154, 0.12); }
+.sr-gameover.sr-u6 :is(.sr-bilan-liste, .sr-bilan-cycles, .sr-over-cause)::-webkit-scrollbar-thumb { background: rgba(116, 224, 154, 0.7); }
+.sr-gameover.sr-u6 :is(.sr-bilan-liste, .sr-bilan-cycles, .sr-over-cause) { scrollbar-width: auto; scrollbar-color: auto; }
+
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   6. LE HUD GLISSE (Femz, 29/11) — <html data-sr-plein-ecran> (posé par ui.setScreen, un seul endroit) : chaque bloc du
+   HUD sort par son bord (data-ancre="haut|bas|gauche|droite", ou la classe sr-ancre-<bord> du HUD7) avec un léger
+   fondu ; sans ancre : fondu seul. Retour en glissant, léger dépassement. Propriété translate (s'ajoute au transform
+   propre du bloc : centrage, retrait du § E4.E.1) et opacity seulement : aucun reflow.
+   --------------------------------------------------------------------------------------------------------------------- */
+html.u6-actif .sr-hud > * {
+  transition:
+    translate var(--u6-hud-retour, 0.28s) var(--u6-hud-courbe-retour, ease-out),
+    opacity var(--u6-hud-retour, 0.28s) ease-out;
+}
+html.u6-actif[data-sr-plein-ecran] .sr-hud > * {
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    translate var(--u6-hud-sortie, 0.18s) var(--u6-hud-courbe-sortie, ease-in),
+    opacity var(--u6-hud-sortie, 0.18s) ease-in;
+}
+html.u6-actif[data-sr-plein-ecran] .sr-hud > :is([data-ancre='haut'], .sr-ancre-haut) { translate: 0 calc(-100% - var(--u6-hud-marge, 4rem)); }
+html.u6-actif[data-sr-plein-ecran] .sr-hud > :is([data-ancre='bas'], .sr-ancre-bas) { translate: 0 calc(100% + var(--u6-hud-marge, 4rem)); }
+html.u6-actif[data-sr-plein-ecran] .sr-hud > :is([data-ancre='gauche'], .sr-ancre-gauche) { translate: calc(-100% - var(--u6-hud-marge, 4rem)) 0; }
+html.u6-actif[data-sr-plein-ecran] .sr-hud > :is([data-ancre='droite'], .sr-ancre-droite) { translate: calc(100% + var(--u6-hud-marge, 4rem)) 0; }
+html.u6-actif[data-sr-plein-ecran] .sr-hud > :is([data-ancre='haut-gauche'], .sr-ancre-haut-gauche) { translate: calc(-100% - var(--u6-hud-marge, 4rem)) calc(-100% - var(--u6-hud-marge, 4rem)); }
+@media (prefers-reduced-motion: reduce) {
+  html.u6-actif[data-sr-plein-ecran] .sr-hud > * { translate: none !important; }
+  html.u6-actif .sr-hud > * { transition: opacity var(--u6-hud-retour, 0.28s) ease-out; }
+}
+
+/* le signe posé par-dessus une case de l'inventaire (arme évoluée : Légendaire ; objet né d'une fusion : Divin) */
+.u6-tuile.u6-signe {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: auto;
+  height: auto;
+  background: none;
+  pointer-events: none;
+}
+.u6-tuile.u6-signe[data-r='-1'] {
+  display: none;
+}
+
+/* texte coloré (ui.js colorer) dans les boîtes U6 : la phrase, puis un chiffre par ligne ; séparateurs masqués */
+:root[data-sr-theme='carte-mere'] .sr-u6 :is(.u6-detail-desc, .u6-ligne-gain) .sr-card-flav {
+  display: block;
+  margin-bottom: 0.35rem;
+  color: #e9f0ec;
+}
+:root[data-sr-theme='carte-mere'] .sr-u6 :is(.u6-detail-desc, .u6-ligne-gain) .sr-card-stat {
+  color: #c8e6d1;
+}
+:root[data-sr-theme='carte-mere'] .sr-u6 .u6-detail-desc .sr-card-stat-l {
+  display: block;
+}
+:root[data-sr-theme='carte-mere'] .sr-u6 :is(.u6-detail-desc, .u6-ligne-gain) .sr-card-sep {
+  display: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-lot .sr-card-stat {
+  margin-top: 0.4rem;
+}
+
+/* coffre : le texte du lot dans une boîte qui défile DANS la carte (barre visible), jamais coupé */
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-lot > .u6-lot-corps {
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-height: 0;
+  overflow: hidden auto;
+  padding-right: 0.2rem;
+}
+.sr-chest:not(.sr-u6) .u6-lot-corps {
+  display: contents;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .u6-lot-corps > .sr-card-desc {
+  display: block;
+  overflow: visible;
+  max-height: none;
+  font-size: 0.78rem;
+  line-height: 1.3;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .u6-lot-corps .sr-card-flav {
+  display: block;
+  margin-top: 0.3rem;
+  font-size: 0.78rem;
+  line-height: 1.3;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .u6-lot-corps .sr-card-stat {
+  display: flex;
+  margin-top: 0.3rem;
+  font-size: 0.78rem;
+  line-height: 1.3;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .u6-lot-corps > .sr-lot-lines {
+  display: block;
+  overflow: visible;
+  max-height: none;
+  margin-top: 0.35rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .u6-lot-corps .sr-lot-line {
+  display: block;
+  margin: 0.1rem 0 0;
+  font-size: 0.8rem;
+  line-height: 1.3;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 > .u6-coffre-prendre:is(.sr-btn, .sr-primary) {
+  background: #f4f050;
+  box-shadow: 0 0 1.2rem rgba(244, 240, 80, 0.35);
+  clip-path: none;
+  border: 0;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 > .u6-coffre-prendre .sr-btn-label {
+  font: 400 1.25rem/1 var(--sr-mono);
+  color: #070b10;
+  text-shadow: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 > .u6-coffre-prendre::before,
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 > .u6-coffre-prendre::after {
+  content: none;
+}
+
+/* fin : colonnes du tableau d'arsenal resserrées (le nom tient en entier, jamais de « … ») ; l'étiquette « évoluée » du
+   nom est déjà dans la colonne Niveau ; le barème des Pixelz en colonne à droite */
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-ligne {
+  grid-template-columns: 2.1rem minmax(0, 1fr) 5rem 5.6rem 4rem 7rem;
+  gap: 0.7rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-ligne .sr-bilan-tag {
+  display: none !important;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-nom,
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-nom-txt {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  line-height: 1.05;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-part {
+  grid-template-columns: minmax(0, 1fr) 3.2rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-cycles > .u6-fin-bareme {
+  grid-column: 2;
+  grid-row: 1 / span 4;
+  align-self: start;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .u6-fin-bareme > .sr-bilan-bareme {
+  grid-column: auto;
+  grid-row: auto;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .u6-fin-d > .sr-btn-row {
+  background: none;
+  box-shadow: none;
+}
+
+/* aucune barre « fine » ni couleur imposée sur les cadres qui défilent : sinon Chromium ignore ::-webkit-scrollbar et
+   cache la barre tant qu'on ne défile pas */
+.sr-u6 :is(.u6-detail-desc, .sr-card-desc, .sr-lot-lines, .u6-defile, .u6-lot-corps, .sr-shop-grid, .sr-wchoix, .sr-wlignes, .sr-bilan-liste, .sr-bilan-cycles, .sr-over-cause) {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+.sr-u6 .u6-lot-corps::-webkit-scrollbar { width: 0.375rem; }
+.sr-u6 .u6-lot-corps::-webkit-scrollbar-track { background: rgba(116, 224, 154, 0.12); }
+.sr-u6 .u6-lot-corps::-webkit-scrollbar-thumb { background: rgba(116, 224, 154, 0.7); }
+
+/* coffre C : jamais de carte « en roulette » (classe de l'ancienne roulette, qui cache tout le contenu, dos compris) —
+   une planche a montré deux cartes vides sur un coffre ouvert en fin de vague (non reproduit) : le contenu reste visible */
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-lot:is(.sr-lot-spin, .sr-lot-climb) > :not(.sr-lot-reel):not(.sr-lot-rarity) {
+  visibility: visible;
+}
+
+/* UN CHIFFRE PAR LIGNE dans toutes les boîtes U6 (règle du 21/11) : le bloc des chiffres est une colonne, chaque ligne
+   chiffrée (.sr-card-stat-l) est un bloc à elle, les séparateurs « · » restent dans le texte, masqués (planches du
+   29/11 : « Niveau 2 → 4Démarre à 5 m… » collés, « Projectiles : 2 → 3 Portée : 16 → 18 m » sur une ligne) */
+:root[data-sr-theme='carte-mere'] .sr-u6 .sr-card-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.1rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-u6 .sr-card-stat > .sr-card-stat-l {
+  display: block;
+}
+:root[data-sr-theme='carte-mere'] .sr-u6 .sr-card-sep {
+  display: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-wchoix-effet .sr-card-flav {
+  display: block;
+}
+
+/* coffre : les particules (voxels, pluie de fragments) passent DERRIÈRE tout ce qui porte un texte (titre, phrase,
+   jauge, cartes) et derrière le coffre ; elles ne naissent que SOUS le titre et sa phrase (même derrière, un carré doré
+   dans le « E » de « CACHE » se lisait « CACH6 » : retour du 29/11) ; la jauge garde un halo sombre */
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 > :is(.sr-chest-vox, .sr-chest-frags) {
+  z-index: 0;
+  inset: 8.6rem 0 0 0;
+}
+.sr-chest.sr-u6 .u6-jauge > .u6-jauge-l {
+  text-shadow: 0 0 0.25rem #05080b, 0 0 0.5rem #05080b, 0 0 0.9rem #05080b;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 > .sr-chest-head {
+  z-index: 8;
+}
+
+/* une UI plein écran s'ouvre : la bannière de vague et le compte à rebours sortent aussi (fondu), comme le HUD */
+html.u6-actif .sr-banner,
+html.u6-actif .sr-countdown {
+  transition: opacity var(--u6-hud-retour, 0.28s) ease-out;
+}
+html.u6-actif[data-sr-plein-ecran] .sr-banner,
+html.u6-actif[data-sr-plein-ecran] .sr-countdown {
+  opacity: 0 !important;
+  transition-duration: var(--u6-hud-sortie, 0.18s);
+}
+
+/* fin : chaque valeur sur la ligne de son libellé (le montant commence par une icône sans texte : en « baseline », il
+   remontait au-dessus du libellé) */
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 :is(.sr-bilan-gain, .sr-bilan-solde, .sr-bilan-record, .sr-bilan-bareme) {
+  align-items: center;
+}
+
+/* =====================================================================================================================
+   § E6.U7 (Femz, 30/11) — l'arme de DÉPART est Brut partout : à l'écran Agents, l'emblème perd son fond et sa lueur
+   rouges (le filet et l'étiquette suivent --ae-root, posé à la couleur Brut par ui-agents.js) ; Brut ne brille pas
+   (UI_U6.rarete.lueur[0] = 0). Couleurs des niveaux d'arme : ui.js (UI_U7.niveauRarete).
+   ===================================================================================================================== */
+:root[data-sr-theme='carte-mere'] .sr-ae-infos .sr-ae-embleme {
+  background: #0e1216;
+  box-shadow: inset 0 0 0 2px var(--ae-root);
+}
+
+/* § E6.U7 (Femz, 30/11) — bloc du boss du HUD7 : une icône de bouclier en pixels devant « BOUCLIER », à la couleur du
+   libellé, visible avec lui (drones-boucliers en vie : .sr-shielded). Ailleurs (HUD d'avant) : pas d'icône. */
+.sr-boss-tag > .u7-bouclier {
+  display: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss.sr-shielded .sr-boss-tag {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss-tag > .u7-bouclier {
+  display: block;
+  flex: none;
+  fill: currentColor;
+}
+
+/* § E6.U7 (Femz, 30/11, maquette u7-marchand.png) — Décryptage : sous l'arsenal, « RÉPARATION » puis « PASSIFS · n / 6 ».
+   La colonne de gauche s'arrête au-dessus de « J'ai fini » ; l'étal défile À L'INTÉRIEUR (barre visible) s'il est long.
+   Une ligne : icône, nom + « Niv. a → b » (ou « nouveau »), UNE ligne de gain, prix. Grisée : trop chère ou impossible. */
+.sr-shop:not(.sr-u6) .u7-etal {
+  display: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-col-g {
+  bottom: 5.4rem;
+  display: flex;
+  flex-direction: column;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-col-g > :is(.sr-shop-etiq, .sr-shop-cases) {
+  flex: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: 0.6rem;
+  padding-right: 0.3rem;
+  overflow: hidden auto;
+  scrollbar-width: auto; /* une barre « fine » ou une couleur imposée : Chromium ignore ::-webkit-scrollbar et la cache */
+  scrollbar-color: auto;
+}
+/* la barre est TOUJOURS visible quand la liste dépasse (règle de Femz : le contenu défile dans son cadre, barre visible) */
+.sr-shop.sr-u6 .u7-etal::-webkit-scrollbar { width: 0.375rem; }
+.sr-shop.sr-u6 .u7-etal::-webkit-scrollbar-track { background: rgba(116, 224, 154, 0.12); }
+.sr-shop.sr-u6 .u7-etal::-webkit-scrollbar-thumb { background: rgba(116, 224, 154, 0.7); }
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-etiq {
+  margin: 0.5rem 0 0.3rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-liste {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-ligne {
+  display: grid;
+  grid-template-columns: 1.9rem minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 0.6rem;
+  width: 100%;
+  min-height: 2.7rem;
+  margin: 0 0 0.25rem;
+  padding: 0.25rem 0.7rem 0.25rem 0.5rem;
+  box-sizing: border-box;
+  border: 0;
+  background: rgba(233, 240, 236, 0.035);
+  box-shadow: inset 0.1875rem 0 0 #7cff6b, inset 0 0 0 0.0625rem rgba(233, 240, 236, 0.14);
+  color: #e9f0ec;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-ligne:hover {
+  background: rgba(244, 240, 80, 0.08);
+  box-shadow: inset 0.1875rem 0 0 #7cff6b, inset 0 0 0 0.125rem #f4f050;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-ligne.sr-disabled {
+  opacity: 0.5;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-ic {
+  width: 1.9rem;
+  height: 1.9rem;
+  font-size: 1.9rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-txt {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-tete {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-nom {
+  font: 400 0.95rem/1.15 'Determination', var(--sr-mono);
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-niv {
+  flex: none;
+  font-size: 0.75rem;
+  color: #7cff6b;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-tag {
+  flex: none;
+  padding: 0.1rem 0.3rem;
+  font: 400 0.6rem/1 'Determination', var(--sr-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #07110a;
+  background: #7cff6b;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-gain {
+  display: block;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: #cfe0d6;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-prix {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font: 400 1.05rem/1 'Determination', var(--sr-mono);
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-prix > .sr-ic {
+  width: 0.85rem;
+  height: 0.85rem;
+  font-size: 0.85rem;
+  color: #3fe0d0;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-vide {
+  margin: 0.2rem 0;
+  font-size: 0.75rem;
+  color: #8ea69a;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .u7-etal-pv {
+  color: #cfe0d6;
+}
+
+/* § E6.U7 (Femz, 30/11, maquette u7-fin-colonnes.png) — écran de fin : colonnes « Tenue » (« prise à m:ss » dessous) et
+   « Dégâts / s » entre Dégâts et Robots ; colonnes resserrées pour que le nom tienne (il passe à la ligne, jamais « … ») ;
+   la plus grosse part (sr-bilan-best) ET le meilleur dégâts / s (u7-best-dps) surlignés. */
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan.u7-fin .sr-bilan-ligne {
+  grid-template-columns: 2.1rem minmax(0, 1fr) 4.4rem 5rem 4.2rem 5rem 3.4rem 6rem;
+  gap: 0.55rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan.u7-fin .u7-fin-neuf {
+  white-space: nowrap;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan.u7-fin .sr-bilan-part {
+  grid-template-columns: minmax(0, 1fr) 3.2rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan.u7-fin .u7-fin-tenue {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 0.15rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan.u7-fin .u7-fin-prise {
+  font-size: 0.6rem;
+  line-height: 1;
+  color: #8ea69a;
+  white-space: nowrap;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan.u7-fin :is(.u7-fin-tenue > .sr-num, .u7-fin-dps, .u7-fin-neuf) {
+  color: #f4f050;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan.u7-fin .sr-bilan-ligne.u7-best-dps {
+  background: rgba(244, 240, 80, 0.1);
+  box-shadow: inset 0.2rem 0 0 #f4f050;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan.u7-fin .sr-bilan-ligne.u7-best-dps .u7-fin-dps {
+  text-shadow: 0 0 0.4rem rgba(244, 240, 80, 0.6);
+}
+
+/* § E6.U7 (Femz, 30/11, planche zoomée × 2) — lignes d'arme du Décryptage : la case d'icône et le texte sont CENTRÉS
+   verticalement dans la ligne quel que soit l'état (repos, survol, choisie, grisée), et la case garde ses décors (coins,
+   rayons, lueur du Légendaire) À L'INTÉRIEUR d'elle-même : rien ne dépasse le cadre de la ligne. */
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-shop-grid > .sr-wcard {
+  grid-template-rows: minmax(0, 1fr);
+  align-content: stretch;
+  align-items: center;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop.sr-u6 .sr-wcard > :is(.u6-ligne-tuile, .u6-ligne-txt, .u6-ligne-prix) {
+  align-self: center;
+}
+.sr-shop.sr-u6 .sr-wcard > .u6-ligne-tuile {
+  overflow: hidden;
+}
+.sr-shop.sr-u6 .sr-wcard > .u6-ligne-tuile > .u6-coins {
+  inset: 0;
+}
+
+/* =====================================================================================================================
+   #region e6:DESIGN — § E6.DESIGN (Femz, 30/11) : corrections relevées par la garde de design (tests/garde-design.mjs)
+   sur le titre, la page Agents, les cartes de niveau, le coffre, la pause, le HUD et l'écran de fin. Règles : rien ne
+   sort de sa boîte, un état ne change que des couleurs et des ombres INTERNES, panneaux opaques, rien de peint devant un
+   texte. Le Décryptage n'est pas touché ici (chantier vs-u7). Transform / opacity seulement, aucun filter.
+   ===================================================================================================================== */
+
+/* ----- titre : le champ « Pseudo » est un panneau opaque (la grille du décor ne se voit plus à travers) ----- */
+:root[data-sr-theme='carte-mere'] .sr-title .sr-pseudo::before {
+  background: #05200f; /* --ca-fond (rgba(6, 34, 16, 0.85)) posé sur la nuit, rendu opaque */
+}
+
+/* ----- page Agents : cartes, vignettes, carte d'infos opaques ; le cadre du focus luit DEDANS (ombre interne), jamais
+   par-dessus le bord de la colonne qui défile ----- */
+:root[data-sr-theme='carte-mere'] .sr-ae-carte,
+:root[data-sr-theme='carte-mere'] .sr-ae-vignette,
+:root[data-sr-theme='carte-mere'] .sr-ae-infos {
+  background: #070b0a;
+}
+:root[data-sr-theme='carte-mere'] .sr-ae-carte.sr-focus::after {
+  box-shadow: inset 0 0 0.9rem rgba(244, 240, 80, 0.3);
+}
+:root[data-sr-theme='carte-mere'] .sr-ae-vignette.sr-focus::after {
+  box-shadow: inset 0 0 0.6rem rgba(244, 240, 80, 0.35);
+}
+:root[data-sr-theme='carte-mere'] .sr-ae-infos::after {
+  box-shadow: inset 0 0 0.9rem rgba(244, 240, 80, 0.25);
+}
+
+/* ----- cartes de niveau : tous les modules ont la même boîte (un nom sur deux lignes ne les allonge plus : la place de
+   deux lignes est réservée sous la puce) ; la boîte de détail est opaque ----- */
+:root[data-sr-theme='carte-mere'] .sr-levelup.sr-u6 .sr-cards > .sr-card {
+  justify-content: flex-start;
+  /* marge haute de la puce + puce + marge basse + 2 écarts + nom sur 2 lignes (1,2 rem × 1,1) + niveau (0,95 rem × 1,15) */
+  min-height: calc(0.8rem + 7.2rem + 0.75rem + 2 * 0.15rem + 2 * 1.2rem * 1.1 + 0.95rem * 1.15);
+}
+.sr-levelup.sr-u6 > .u6-detail {
+  background: #06090d;
+}
+
+/* ----- coffre : le disque de rayons et les rayons d'une case passent DERRIÈRE les textes (jauge, étiquette, nom,
+   texte du lot) ----- */
+.u6-coffre > .u6-jauge {
+  z-index: 2;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-lot > :is(.sr-lot-tag, .sr-card-name, .u6-lot-corps) {
+  position: relative;
+  z-index: 5;
+}
+
+/* ----- pause (fiche) : le chiffre du niveau d'une case passe devant le signe de rareté posé sur la case (coins) ----- */
+:root[data-sr-theme='carte-mere'] .sr-pause-gauche :is(.sr-fiche-arme-niv, .sr-fiche-b .sr-num, .sr-fiche-o-n) {
+  z-index: 4;
+}
+
+/* ----- HUD : le niveau des cases passe devant le voile de recharge ; les crans du boss restent DANS sa barre ; le nom
+   du boss n'est plus rogné en bas (interligne de ses lettres, même hauteur de ligne qu'avant) ----- */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 :is(.sr-weapons .sr-weapon-level, .sr-items .sr-item-n) {
+  z-index: 2;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss-tick {
+  top: 0.0625rem;
+  bottom: 0.0625rem;
+  box-shadow: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss-nom {
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.25;
+  margin: -0.125rem 0;
+}
+/* barre d'action : la boîte du corps englobe les deux médaillons (0,75 rem de chaque côté) ; la pilule est dessinée par
+   un calque (::before) au même endroit qu'avant ; les passifs gardent leur place (marges + 0,75 rem) */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-corps {
+  isolation: isolate;
+  padding-left: calc(5.3125rem + 0.75rem);
+  padding-right: calc(4.6875rem + 0.75rem);
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-corps::before {
+  content: '';
+  position: absolute;
+  inset: 0 0.75rem;
+  z-index: -1;
+  background: linear-gradient(180deg, #1c2a23 0%, #101915 55%, #0a110d 100%);
+  box-shadow: inset 0 0 0 0.09375rem var(--v7-filet), inset 0 0.09375rem 0 #6f8f7d;
+  border-radius: 2.90625rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-corps::after {
+  /* l'ombre portée de la pilule : halo DÉCLARÉ (classe sr-deco-apres posée par ui.js) */
+  content: '';
+  position: absolute;
+  inset: 0 0.75rem;
+  z-index: -2;
+  border-radius: 2.90625rem;
+  box-shadow: 0 0.3125rem 0.9375rem rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-mg {
+  left: 0;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-md {
+  right: 0;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-pv {
+  left: calc(5.3125rem + 0.75rem);
+  right: calc(4.75rem + 0.75rem);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-haut {
+  margin: 0 calc(4.6875rem + 0.75rem) -0.125rem calc(6.25rem + 0.75rem);
+}
+
+/* ----- écran de fin : la pièce Pixelz a la taille de la pièce VISIBLE (sa marge transparente est rognée par la case,
+   l'image décalée d'autant : même rendu, la case ne déborde plus de sa ligne) ; le bloc Pixelz qui défile montre sa
+   barre ----- */
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan .sr-px {
+  width: calc(var(--sr-pc) - 2 * var(--sr-pm));
+  height: calc(var(--sr-pc) - 2 * var(--sr-pm));
+  margin: 0 0.28em 0 0;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan .sr-px::before {
+  left: calc(-1 * var(--sr-pm));
+  top: calc(-1 * var(--sr-pm));
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-cycles {
+  scrollbar-width: auto;
+}
+/* ----- titre : « Jouer » ne monte plus au survol ----- */
+:root[data-sr-theme='carte-mere'] .sr-title .sr-btn.sr-primary:hover {
+  transform: none;
+}
+/* … et sa barre ne prend pas de filet extérieur au survol (le filet de ui.css « .sr-btn:hover::before ») */
+:root[data-sr-theme='carte-mere'] .sr-title-boutons > .sr-btn:hover::before {
+  box-shadow: none;
+}
+
+/* ----- HUD : touches A / E / R et dash assez larges pour leur mot au plancher de 12 px (« BIENTÔT », « ESPACE » sortaient
+   de la case aux petites fenêtres ; à partir de 1920 × 1080 la case garde sa taille de la maquette) ; l'icône du dash
+   reste carrée ; le niveau d'une case reste DANS la case ----- */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-touche {
+  width: max(2.625rem, calc(max(0.5rem, 12px) * 4.8));
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-dash img {
+  object-fit: contain;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 :is(.sr-weapons .sr-weapon-level, .sr-items .sr-item-n) {
+  bottom: 0;
+}
+/* (retiré par § E6.RB2, 01/12 : la piste du palier est DANS la rangée des pilules depuis § E6.RB — elle ne peut plus être
+   recouverte ; descendre la rangée à 6,9 rem la mettait sous la bannière « Vague N ») */
+
+/* ----- écran de fin : le texte des lignes de stats est centré dans sa ligne (il était collé en haut) ; « Passifs » et le
+   niveau d'un passif passent devant les rayons d'une case Légendaire ; le drapeau est opaque ; le bloc Pixelz qui
+   défile montre sa barre ----- */
+.sr-gameover.sr-u6 .u6-fin-stat {
+  align-items: center;
+  padding-top: 0;
+}
+.sr-gameover.sr-u6 .u6-fin-etiq {
+  position: relative;
+  z-index: 5;
+}
+/* les rayons d'un passif Légendaire restent DANS sa case (ils couvraient le niveau de la case voisine) */
+.sr-gameover.sr-u6 .u6-fin-passif > .u6-rayons {
+  width: 100%;
+  height: 100%;
+  margin: -50% 0 0 -50%;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover .sr-over-flag::before {
+  background: #0c1f22; /* rgba(63, 224, 208, 0.1) posé sur la nuit, rendu opaque */
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-cycles::-webkit-scrollbar {
+  display: block;
+  width: 0.375rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-cycles::-webkit-scrollbar-track {
+  background: rgba(116, 224, 154, 0.12);
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-u6 .sr-bilan-cycles::-webkit-scrollbar-thumb {
+  background: rgba(116, 224, 154, 0.7);
+}
+/* ----- HUD : la lueur dorée d'une case au niveau max / évoluée luit DEDANS (ombre interne : elle débordait sur les
+   cases voisines) ; « MAX » tient dans la case ; l'anneau de salve est dans le cadre de la case (il en débordait d'un
+   demi-filet) ; les lignes du récap sont opaques ----- */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon[data-v7='max']::before,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items .sr-item[data-v7='max']:not(.sr-empty)::before {
+  box-shadow: inset 0 0 0 0.09375rem var(--v7-or), inset 0 0 0.4375rem rgba(255, 200, 61, 0.55);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon[data-v7='evo']::before {
+  box-shadow: inset 0 0 0 0.09375rem var(--v7-or), inset 0 0 0.75rem rgba(255, 200, 61, 0.9);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon[data-v7] .sr-weapon-level::after,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items .sr-item[data-v7='max'] .sr-item-n::after {
+  display: block;
+  line-height: 1;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud .sr-case-cd.sr-cd-act {
+  inset: 0;
+}
+.sr-hud .sr-rc-l {
+  background: linear-gradient(90deg, #04150a, #061e0f); /* rgba(6, 30, 15, 0.55 → 0.9) posé sur la nuit, rendu opaque */
+}
+
+/* ----- pause (fiche) : les rayons d'une case Légendaire restent dans l'écart entre deux cases (ils passaient sur le
+   niveau des cases voisines et sur la barre d'XP) ----- */
+:root[data-sr-theme='carte-mere'] .sr-pause-gauche .u6-tuile > .u6-rayons {
+  width: 150%;
+  height: 150%;
+  margin: -75% 0 0 -75%;
+}
+/* les objets de la fiche sont serrés (écart de 0,5 rem) : leurs rayons restent DANS la case */
+:root[data-sr-theme='carte-mere'] .sr-pause-gauche .sr-fiche-o .u6-tuile > .u6-rayons {
+  width: 100%;
+  height: 100%;
+  margin: -50% 0 0 -50%;
+}
+/* HUD : la pastille de phase allumée luit DEDANS (sa lueur sortait du bloc du boss à 1280 × 720) */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-pip.sr-v7-on {
+  box-shadow: inset 0 0 0.125rem #ffd0d4;
+}
+/* #endregion e6:DESIGN */
+
+/* =====================================================================================================================
+   § E6.U7 — DÉCRYPTAGE « C » (choix de Femz du 01/12 ; src/ui-u7.js construireC). Règles de design strictes : panneaux
+   OPAQUES ; tout cadre (rareté, survol, focus, liseré) est dessiné À L'INTÉRIEUR (ombres internes) ; un état ne change
+   que des couleurs et des ombres internes — jamais la boîte, les bords ni la place des enfants ; seule la carte choisie
+   (cliquée) s'enfonce (son contenu : translate + scale). Tailles en rem (16 px à 1280 × 720, 32 px à 2560 × 1440).
+   ===================================================================================================================== */
+.sr-shop:not(.u7d-on) > .u7d {
+  display: none;
+}
+.sr-shop.u7d-on > :not(.u7d) {
+  display: none !important;
+}
+.sr-shop > .u7d {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: #070b0f;
+  color: #e9f0ec;
+  font: 400 1rem/1.25 var(--sr-body, var(--sr-mono));
+}
+.u7d * {
+  box-sizing: border-box;
+}
+.u7d button {
+  margin: 0;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+.u7d-tete {
+  position: absolute;
+  left: 3rem;
+  right: 3rem;
+  top: 2rem;
+  height: 4.6rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.u7d-titre {
+  margin: 0;
+  font: 400 3.2rem/1 'Determination', var(--sr-mono);
+}
+.u7d-solde {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font: 400 2.6rem/1 'Determination', var(--sr-mono);
+  color: #f4f050;
+}
+.u7d-solde > .sr-ic {
+  width: 2rem;
+  height: 2rem;
+  font-size: 2rem;
+  color: #3fe0d0;
+}
+/* les cartes d'offre */
+.u7d-cartes {
+  position: absolute;
+  left: 3rem;
+  right: 3rem;
+  top: 8rem;
+  height: 19.4rem;
+  display: grid;
+  grid-template-columns: repeat(var(--u7d-n, 4), minmax(0, 1fr));
+  gap: 1.4rem;
+}
+.u7d-carte {
+  position: relative;
+  display: grid;
+  place-items: stretch;
+  padding: 0;
+  overflow: hidden;
+  background: #0e151b;
+  box-shadow: inset 0 0 0 0.0625rem rgba(233, 240, 236, 0.16);
+}
+.u7d-contenu {
+  display: grid;
+  /* lignes FIXES, les mêmes pour toutes les cartes de la rangée : un nom sur 2 lignes, un gain sur 2 lignes, le prix et
+     « il manque » ont leur place réservée ; chaque élément est centré dans sa ligne (icônes, noms, badges, gains, prix
+     restent sur les mêmes lignes horizontales d'une carte à l'autre) */
+  grid-template-rows: 5.2rem calc(2 * 1.25rem * 1.1) 2rem calc(2 * 1.05rem * 1.25) 2.7rem;
+  justify-items: center;
+  align-content: center;
+  row-gap: 0.4rem;
+  padding: 1rem;
+  transition: transform 90ms ease-out;
+}
+.u7d-carte:is(:hover, .u7d-focus):not(.u7d-pris) {
+  background: #1a1d10;
+  box-shadow: inset 0 0 0 0.1875rem #f4f050;
+}
+/* la carte choisie (cliquée) s'enfonce — la seule ; pendant l'appui aussi */
+.u7d-carte.u7d-choisie > .u7d-contenu,
+.u7d-carte:active > .u7d-contenu {
+  transform: translateY(0.12rem) scale(0.97);
+}
+.u7d-carte.u7d-grise :is(.u7d-nom, .u7d-gain, .u7d-prix) {
+  color: #6f7d84;
+}
+.u7d-carte.u7d-pris {
+  cursor: default;
+  background: #0a0f13;
+}
+.u7d-carte.u7d-pris :is(.u7d-nom, .u7d-gain, .u7d-ic) {
+  color: #56636a;
+  opacity: 0.55;
+}
+.u7d-case {
+  --rc: #8ea69a;
+  display: grid;
+  place-items: center;
+  width: 3.3rem;
+  height: 3.3rem;
+  background: #091015;
+  box-shadow: inset 0 0 0 0.125rem var(--rc);
+}
+.u7d-case.u7d-case-g {
+  width: 4.8rem;
+  height: 4.8rem;
+  align-self: center;
+}
+.u7d .u7d-case > svg.sr-ic.u7d-ic {
+  width: 72%;
+  height: 72%;
+  font-size: inherit;
+}
+.u7d-nom {
+  font: 400 1.35rem/1.1 'Determination', var(--sr-mono);
+  white-space: nowrap;
+  align-self: center;
+}
+/* sur une carte, un nom long passe à la ligne (jamais coupé, jamais « … ») */
+.u7d-carte .u7d-nom {
+  max-width: 100%;
+  font-size: 1.25rem;
+  white-space: normal;
+  text-align: center;
+}
+.u7d-tag {
+  justify-self: center;
+  align-self: center;
+  padding: 0.15rem 0.45rem;
+  font: 400 0.75rem/1 'Determination', var(--sr-mono);
+  letter-spacing: 0.08em;
+  color: #07110a;
+  background: #3fe0d0;
+}
+.u7d-tag.u7d-tag-neuf {
+  background: #7cff6b;
+}
+.u7d-tag.u7d-tag-pris {
+  color: #c3cbd6;
+  background: #2a333a;
+}
+.u7d-gain {
+  align-self: center;
+  line-height: 1.25;
+  max-width: 100%;
+  font-size: 1.05rem;
+  color: #cfe0d6;
+  text-align: center;
+}
+.u7d-bas-carte {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.25rem;
+  height: 100%;
+}
+.u7d-prix {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font: 400 1.6rem/1 'Determination', var(--sr-mono);
+  white-space: nowrap;
+}
+.u7d-prix > .sr-ic {
+  width: 1.1rem;
+  height: 1.1rem;
+  font-size: 1.1rem;
+  color: #3fe0d0;
+}
+.u7d-manque {
+  min-height: 0.8rem;
+  font: 400 0.7rem/1 var(--sr-mono);
+  color: #ff8a8a;
+}
+/* réparation + / autres offres */
+.u7d-bas {
+  position: absolute;
+  left: 3rem;
+  right: 3rem;
+  top: 28.4rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.2rem;
+  padding: 1rem 1.2rem;
+  background: #0c1217;
+  box-shadow: inset 0 0 0 0.0625rem rgba(233, 240, 236, 0.16);
+}
+.u7d-ligne {
+  display: grid;
+  grid-template-columns: 3.3rem minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 1.2rem;
+  height: 5.4rem;
+  padding: 0 1.4rem 0 0.8rem;
+  overflow: hidden;
+  background: #0e151b;
+  box-shadow: inset 0 0 0 0.0625rem rgba(233, 240, 236, 0.16);
+}
+.u7d-ligne:is(:hover, .u7d-focus):not(.u7d-grise) {
+  background: #1a1d10;
+  box-shadow: inset 0 0 0 0.1875rem #f4f050;
+}
+.u7d-ligne:active > * {
+  transform: translateY(0.08rem);
+}
+.u7d-ligne.u7d-grise :is(.u7d-nom, .u7d-gain, .u7d-prix) {
+  color: #6f7d84;
+}
+/* Réparation + : carte verte, et un LISERÉ de rareté par-dessus le vert (cadre fin, intérieur) */
+.u7d-ligne.u7d-rep {
+  background: #0d1a10;
+  box-shadow: inset 0 0 0 0.1875rem #2f8f3e, inset 0 0 0 0.3125rem var(--u7d-lisere, #4da3ff);
+}
+.u7d-ligne.u7d-rep:is(:hover, .u7d-focus):not(.u7d-grise) {
+  background: #172512;
+  box-shadow: inset 0 0 0 0.1875rem #f4f050, inset 0 0 0 0.3125rem var(--u7d-lisere, #4da3ff);
+}
+.u7d-ligne.u7d-rep .u7d-case {
+  --rc: #7cff6b;
+}
+.u7d-ligne.u7d-autres .u7d-case {
+  --rc: #3fe0d0;
+}
+.u7d-txt {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  gap: 0.25rem;
+}
+.u7d-tete-l {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+.u7d-ligne .u7d-tag {
+  justify-self: start;
+}
+.u7d-ligne .u7d-gain {
+  text-align: left;
+}
+.u7d-val {
+  display: flex;
+  align-items: center;
+}
+/* pied : inventaire, PV, « J'ai fini » */
+.u7d-pied {
+  position: absolute;
+  left: 3rem;
+  right: 3rem;
+  bottom: 2.4rem;
+  height: 5rem;
+  display: flex;
+  align-items: flex-end;
+  gap: 2.4rem;
+}
+.u7d-inv {
+  display: flex;
+  gap: 2.4rem;
+  align-items: flex-end;
+}
+.u7d-etiq {
+  margin: 0 0 0.5rem;
+  font: 400 0.8rem/1 'Determination', var(--sr-mono);
+  letter-spacing: 0.14em;
+  color: #8ea69a;
+  text-transform: uppercase;
+}
+.u7d-inv-r {
+  display: flex;
+  gap: 0.4rem;
+}
+.u7d-mini {
+  position: relative;
+  display: block;
+  width: 3.2rem;
+  height: 3.2rem;
+}
+.u7d-mini > .u7d-case {
+  width: 3.2rem;
+  height: 3.2rem;
+}
+.u7d-mini-n {
+  position: absolute;
+  right: 0.25rem;
+  bottom: 0.2rem;
+  font: 400 0.85rem/1 'Determination', var(--sr-mono);
+}
+.u7d-pv {
+  width: 14rem;
+}
+.u7d-pv-barre {
+  display: block;
+  height: 0.8rem;
+  margin-top: 0.5rem;
+  overflow: hidden;
+  background: #1b2229;
+  box-shadow: inset 0 0 0 0.0625rem rgba(233, 240, 236, 0.2);
+}
+.u7d-pv-rempli {
+  display: block;
+  height: 100%;
+  background: #7cff6b;
+  transform-origin: left center;
+}
+.u7d-fini {
+  margin-left: auto !important;
+  display: grid;
+  place-items: center;
+  width: 16rem;
+  height: 3.6rem;
+  background: #0c1217;
+  box-shadow: inset 0 0 0 0.1875rem #e9f0ec;
+  font: 400 1.6rem/1 'Determination', var(--sr-mono) !important;
+}
+.u7d-fini:is(:hover, .u7d-focus) {
+  background: #1a1d10;
+  box-shadow: inset 0 0 0 0.1875rem #f4f050;
+}
+@media (prefers-reduced-motion: reduce) {
+  .u7d-contenu {
+    transition: none;
+  }
+}
+.u7d-ligne .u7d-gain {
+  align-self: flex-start;
+}
+
+/* § E6.U7 (règle de la garde : rangée de cartes sœurs, éléments homologues sur les mêmes lignes) — coffre : le badge et
+   le nom d'un lot ont toujours la place de 2 lignes, centrés dedans ; un nom qui passe à la ligne ne pousse plus le corps
+   de sa carte plus bas que celui des autres */
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-lot > .sr-lot-tag {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(2 * 1.2 * 0.75rem);
+  flex: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-chest.sr-u6 .sr-lot > .sr-card-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(2 * 1.15 * 1.15rem);
+  flex: none;
+}
+
+/* § E6.U7 (même règle) — écran Agents, rangée « Skins » : le nom d'un skin a toujours la place de 2 lignes (centré
+   dedans) ; le statut (« Débloqué », « Choisi »…) reste sur la même ligne d'une vignette à l'autre */
+:root[data-sr-theme='carte-mere'] .sr-ae-vignette-nom {
+  display: flex;
+  align-items: center;
+  min-height: calc(2 * 1.05 * 0.85rem);
+}

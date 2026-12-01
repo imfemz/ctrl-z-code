@@ -80,7 +80,7 @@ export function entree(run, summary, fin) {
     vague: nat(run.wave),
     niveau: nat(run.level),
     boss: nat(summary.boss),
-    issue: mort ? 'mort' : 'abandon',
+    issue: mort ? 'mort' : summary.victoire === true ? 'victoire' : 'abandon', // § E6.C2 : 'victoire'
     cause: mort && c < CAUSE_COUNT ? c : 0,
     cartes: libellesCartes(),
     prises: N[1],
@@ -109,7 +109,7 @@ function entreeLisible(e) {
     vague: nat(e.vague),
     niveau: nat(e.niveau),
     boss: nat(e.boss),
-    issue: e.issue === 'mort' ? 'mort' : 'abandon',
+    issue: e.issue === 'mort' ? 'mort' : e.issue === 'victoire' ? 'victoire' : 'abandon', // § E6.C2
     cause: e.issue === 'mort' && c < CAUSE_COUNT ? c : 0,
     cartes,
     prises: Math.max(nat(e.prises), cartes.length),
@@ -167,7 +167,7 @@ export function lignePartie(e, k) {
     dureeTexte(e.duree),
     remplir(T.niveau, { n: e.niveau }),
     remplir(T.boss, { n: e.boss }),
-    e.issue === 'mort' ? (e.cause > 0 ? remplir(T.mort, { c: CAUSE_TEXTE[e.cause] }) : T.mortInconnue) : T.abandon,
+    e.issue === 'mort' ? (e.cause > 0 ? remplir(T.mort, { c: CAUSE_TEXTE[e.cause] }) : T.mortInconnue) : e.issue === 'victoire' ? T.victoire : T.abandon, // § E6.C2
     remplir(T.relancesP, { n: e.relances }),
     remplir(T.fragments, { g: e.fragGagnes, p: e.fragPerdus }),
     e.prises > 0 ? remplir(T.cartesP, { n: e.prises, c: e.cartes.join(', ') + (e.prises > e.cartes.length ? ', …' : '') }) : T.cartesPVide,
@@ -203,8 +203,8 @@ export function texte(entrees, maintenant = Date.now()) {
     vMax = Math.max(vMax, e.vague);
     duree += e.duree;
     relances += e.relances;
-    if (e.issue !== 'mort') abandons++;
-    else if (e.cause > 0) causes.set(e.cause, (causes.get(e.cause) || 0) + 1);
+    if (e.issue === 'abandon') abandons++; // § E6.C2 : une victoire n'est ni un abandon ni une cause
+    else if (e.issue === 'mort' && e.cause > 0) causes.set(e.cause, (causes.get(e.cause) || 0) + 1);
     for (const c of e.cartes) cartes.set(c, (cartes.get(c) || 0) + 1);
   }
   L.push(remplir(T.nParties, { n }));

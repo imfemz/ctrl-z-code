@@ -90,6 +90,9 @@ export function creerPasseFinale(mips, courbe = PEINT.post.courbe) {
     uVignette: { value: P.vignette },
     uVignetteStart: { value: P.vignetteDebut },
     uEdgeFlash: { value: 0 },
+    // branche look-relief : brume colorée vers les bords de l'écran (début, fin en distance au centre, force)
+    uRlfBrume: { value: new THREE.Vector3(PEINT.relief.brume.debut, PEINT.relief.brume.fin, PEINT.relief.brume.force) },
+    uRlfBrumeC: { value: new THREE.Color(PEINT.relief.brume.couleur) },
     uEdgeColor: { value: new THREE.Color(PALETTE.edgeFlash) },
     uExposure: { value: P.exposition },
     uSaturation: { value: P.saturation },
@@ -158,6 +161,7 @@ export function creerPasseFinale(mips, courbe = PEINT.post.courbe) {
     uniform vec4 uHaloHeros; uniform mat4 uHaloProj; uniform mat4 uHaloVue; uniform vec4 uHalo;
     uniform float uVignette; uniform float uVignetteStart;
     uniform float uEdgeFlash; uniform vec3 uEdgeColor; varying vec2 vUv;
+    uniform vec3 uRlfBrume; uniform vec3 uRlfBrumeC;
     uniform float uExposure; uniform float uSaturation; uniform float uContrast; uniform vec3 uShadowLift; uniform float uShadowEdge;
     uniform sampler2D tDiorama; uniform vec2 uDiorama; uniform vec3 uChaud; uniform vec3 uFroid;
     uniform vec2 uCrtRes; uniform float uCrtDpr; uniform float uCrtPixel; uniform float uCrtScan; uniform float uCrtScanPx;
@@ -257,6 +261,10 @@ export function creerPasseFinale(mips, courbe = PEINT.post.courbe) {
       }
       col = mix( col, vec3( 0.0 ), horsEcran );
       float d = length( ( vUv - 0.5 ) * 2.0 ) * 0.7071;
+      if ( uRlfBrume.z > 0.0 ) { // look-relief : brume des bords, plus dense en bas de l'écran (loin de la lumière)
+        float db = length( ( vUv - vec2( 0.5, 0.55 ) ) * vec2( 2.0, 2.3 ) ) * 0.7071;
+        col = mix( col, uRlfBrumeC * ( 0.7 + 0.6 * dot( col, vec3( 0.33 ) ) ), smoothstep( uRlfBrume.x, uRlfBrume.y, db ) * uRlfBrume.z );
+      }
       float v = smoothstep( uVignetteStart, 1.0, d );
       col *= 1.0 - uVignette * v;
       col = mix( col, uEdgeColor, clamp( uEdgeFlash * v, 0.0, 1.0 ) );

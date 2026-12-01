@@ -187,9 +187,8 @@ body {
   transform: skewX(var(--sr-skew));
 }
 
-.sr-btn:hover {
-  transform: translateY(-0.0625rem);
-}
+/* § E6.DESIGN (Femz, 30/11) : un bouton ne bouge plus au survol — sa boîte reste la même dans tous ses états (seules
+   les couleurs changent ; l'« enfoncé » de :active reste) */
 
 .sr-btn:hover::before {
   background: #5a4129;
@@ -4802,7 +4801,8 @@ html.sr-en-jeu[data-sr-theme='carte-mere'] #ui-root * {
 [data-sr-theme='carte-mere'] .sr-buy:hover::before {
   border-image: none;
   background: rgba(30, 90, 48, 0.92);
-  box-shadow: inset 0 0 0 var(--ca-bw) var(--ca-sel), 0 0 0 1px var(--ca-ombre), 0 0 0.6rem rgba(255, 246, 200, 0.3);
+  /* § E6.DESIGN : la lueur du survol est INTERNE (un état ne change pas ce qui déborde du bouton) */
+  box-shadow: inset 0 0 0 var(--ca-bw) var(--ca-sel), 0 0 0 1px var(--ca-ombre), inset 0 0 0.6rem rgba(255, 246, 200, 0.3);
 }
 
 [data-sr-theme='carte-mere'] .sr-buy.sr-disabled::before,
@@ -8120,6 +8120,10 @@ html.sr-en-jeu[data-sr-theme='carte-mere'] #ui-root * {
   opacity: 0.75;
   margin-right: 1px;
 }
+/* § E6.C5 : la rangée des passifs dit un NIVEAU (1 à 5), plus des exemplaires */
+[data-sr-theme='carte-mere'] .sr-hud .sr-items.sr-passifs-c5 .sr-item-n::before {
+  content: none;
+}
 
 /* bonus à durée (retouche de Femz du 17/11, sur la V5) : PAS de pilules — le bandeau d'avant, fond grisé et contour
    carré (liseré gauche à la couleur du bonus, coin coupé, barre qui se vide), en PLUS PETIT : icône de 1,25 rem au lieu
@@ -9433,4 +9437,92 @@ html.sr-en-jeu[data-sr-theme='carte-mere'] #ui-root .sr-hud [data-x7] * {
 :root[data-sr-theme='carte-mere'] .sr-pause > .sr-panel .sr-x10-ligne:hover > .sr-x10-retour {
   color: var(--pile-nuit, #070b10);
   text-shadow: none;
+}
+
+/* § E6.C10 — jauge d'Ascension (src/ui-ascension.js) : au centre, juste au-dessus de la rangée d'armes. Trois lignes,
+   un chiffre par ligne au plus. Couleur de l'agent (--asc-c, posée par ui-ascension.js) ; le rouge reste aux dangers.
+   Animations : transform et opacity seulement (ui.test § H). Éteinte (Ascension verrouillée ou réglage) : cachée. */
+.sr-asc {
+  --asc-c: #74e09a;
+  position: absolute;
+  left: 50%;
+  bottom: 5.85rem;
+  width: 15rem;
+  margin-left: -7.5rem;
+  display: none;
+  flex-direction: column;
+  gap: 0.18rem;
+  padding: 0.3rem 0.5rem 0.32rem;
+  font: 400 0.75rem/1.1 var(--sr-mono, var(--sr-display));
+  color: var(--ca-texte, #f3fff4);
+  pointer-events: none;
+  isolation: isolate;
+}
+.sr-asc::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--ca-fond-2, rgba(4, 24, 11, 0.92));
+  box-shadow: inset 0 0 0 var(--ca-bw, 0.125rem) color-mix(in srgb, var(--asc-c) 55%, transparent), 0 0 0 1px var(--ca-ombre, rgba(0, 30, 5, 0.85));
+  opacity: 0.88;
+}
+.sr-asc.sr-asc-remplit,
+.sr-asc.sr-asc-prete,
+.sr-asc.sr-asc-forme {
+  display: flex;
+}
+.sr-asc-tete {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.sr-asc-titre {
+  letter-spacing: 0.12em;
+  color: var(--asc-c);
+  white-space: nowrap;
+}
+.sr-asc-n {
+  color: var(--ca-texte, #f3fff4);
+  white-space: nowrap;
+}
+.sr-asc-barre {
+  position: relative;
+  height: 0.4rem;
+  background: rgba(0, 0, 0, 0.55);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--asc-c) 35%, transparent);
+  overflow: hidden;
+}
+.sr-asc-rempli {
+  position: absolute;
+  inset: 0;
+  background: var(--asc-c);
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+}
+.sr-asc-ligne {
+  font-size: 0.6875rem;
+  color: var(--ca-muet, #a9dcb6);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* forme : le titre est le nom de la forme, la barre se vide */
+.sr-asc.sr-asc-forme::before {
+  opacity: 1;
+}
+.sr-asc.sr-asc-forme .sr-asc-titre {
+  color: var(--ca-texte, #f3fff4);
+  text-shadow: 0 0 0.35rem var(--asc-c);
+}
+.sr-asc.sr-asc-forme .sr-asc-ligne {
+  color: var(--ca-texte, #f3fff4);
+}
+/* § E6.C10 : textes à une ligne par chiffre (\n dans config.js) — HUD de la forme, carte d'infos de l'écran Agents
+   (§ E6.U5 : le bloc « Ascension » y est stylé par src/ui-pile.css, région e6:U5) */
+.sr-asc-ligne,
+.sr-ae-asc-texte,
+.sr-toast-reward {
+  white-space: pre-line; /* § E6.C10b : la notification de la forme (Forteresse : deux lignes) */
 }

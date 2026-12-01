@@ -15,6 +15,16 @@ import { PEINT } from '../rendu/reglages.js';
 import { MENU, ORIENTATION, versMonde } from './reglages-menu.js';
 
 const DEG = Math.PI / 180;
+/**
+ * § E6.U1 — uniforme flottant posé à chaque image. Un littéral { value } partage sa forme (map V8) avec tous les uniformes
+ * { value: <objet> } : son champ `value` est générique, et y ranger un flottant crée une boîte à CHAQUE écriture (mesuré :
+ * 13,6 à 27 o/image, tests/ecran-titre.test.mjs). Une classe à elle a son propre champ, flottant, modifié en place.
+ */
+class UTemps {
+  constructor() {
+    this.value = 0.5; // flottant dès la construction : champ « double » (0 serait un petit entier)
+  }
+}
 const L = MENU.lumiere;
 const CM = PEINT.theme === 'carte-mere';
 const DECOR = 'assets/modeles/decor/';
@@ -355,7 +365,7 @@ function surfaceExacte(mesh, cx, cz, demi, cellule) {
   };
 }
 
-export async function creerDecor({ scene, base }) {
+export async function creerDecor({ scene, base, horloge = null }) {
   const tex = [];
   const geos = [];
   const mats = [];
@@ -455,7 +465,7 @@ export async function creerDecor({ scene, base }) {
       uNuages: { value: lin(C.nuages) },
       uSun: { value: dir.clone() },
       uBrume: { value: lin(L.brouillard.couleur) },
-      uTemps: { value: 0 },
+      uTemps: new UTemps(), // § E6.U1 : posé à chaque image (aucune boîte, voir UTemps)
       // look-cel : ciel pixelisé (MENU.cielPixel ; ?cielpix=N l'emporte, 0 = ciel d'origine)
       uPix: { value: new THREE.Vector4(PIX ? PIX.taille : 0.01, PIX ? PIX.joint : 0, PIX ? PIX.grille : 8, PIX ? PIX.jointNoir : 1) },
       uPix2: { value: new THREE.Vector4(PIX ? PIX.grilleForce : 0, PIX ? PIX.pluie : 0, PIX ? PIX.clignote : 0, 0) },
@@ -559,23 +569,41 @@ export async function creerDecor({ scene, base }) {
    * VRAIE surface du rocher (ses triangles) — la grille de 22 cm, interpolée, lisse les bosses de la roche de près d'un
    * centimètre (contrôle du 14/11 : orteils du genou au sol enfoncés de 8 à 12 mm alors que la grille les disait à 0,8).
    */
-  function solY(x, z) {
+  // § E6.U5 (boss du titre par défaut) : solYT(T, i) lit (x, z) dans T[i], T[i + 1] et ÉCRIT la hauteur dans T[i + 2] —
+  // appelé à chaque image par les boss : aucun nombre flottant passé en argument ni rendu (V8 les met en boîte, une
+  // allocation par appel non incorporé). solY(x, z) reste pour les appels hors image.
+  const SOLT = new Float64Array(3);
+  function solYT(T, i) {
+    const x = T[i];
+    const z = T[i + 1];
     const he = exacte(x, z);
-    if (he > -1e3) return Math.max(hauteurSol(x, z), he);
+    if (he > -1e3) {
+      T[i + 2] = Math.max(hauteurSol(x, z), he);
+      return;
+    }
     const hs = hauteurSol(x, z);
     const fx = ((x - rx + DEMI) / (2 * DEMI)) * NG;
     const fz = ((z - rz + DEMI) / (2 * DEMI)) * NG;
-    if (fx < 0 || fz < 0 || fx >= NG || fz >= NG) return hs;
-    const i = Math.floor(fx);
+    if (fx < 0 || fz < 0 || fx >= NG || fz >= NG) {
+      T[i + 2] = hs;
+      return;
+    }
+    const ii = Math.floor(fx);
     const j = Math.floor(fz);
-    const u = fx - i;
+    const u = fx - ii;
     const w = fz - j;
-    const a = grille[j * (NG + 1) + i];
-    const b = grille[j * (NG + 1) + i + 1];
-    const c = grille[(j + 1) * (NG + 1) + i];
-    const d = grille[(j + 1) * (NG + 1) + i + 1];
-    if (a < -100 || b < -100 || c < -100 || d < -100) return Math.max(hs, a, b, c, d);
-    return Math.max(hs, a + (b - a) * u + (c - a) * w + (a - b - c + d) * u * w);
+    const a = grille[j * (NG + 1) + ii];
+    const b = grille[j * (NG + 1) + ii + 1];
+    const c = grille[(j + 1) * (NG + 1) + ii];
+    const d = grille[(j + 1) * (NG + 1) + ii + 1];
+    if (a < -100 || b < -100 || c < -100 || d < -100) T[i + 2] = Math.max(hs, a, b, c, d);
+    else T[i + 2] = Math.max(hs, a + (b - a) * u + (c - a) * w + (a - b - c + d) * u * w);
+  }
+  function solY(x, z) {
+    SOLT[0] = x;
+    SOLT[1] = z;
+    solYT(SOLT, 0);
+    return SOLT[2];
   }
   g0 = null;
 
@@ -675,7 +703,7 @@ export async function creerDecor({ scene, base }) {
 
   // ----- voiles de brume au pied des boss (quads verticaux, dégradés, qui dérivent)
   const brumeMat = new THREE.ShaderMaterial({
-    uniforms: { uCouleur: { value: lin(L.brouillard.couleur).multiplyScalar(1.15) }, uTemps: { value: 0 }, uForce: { value: CM ? 0.24 : 0.42 } },
+    uniforms: { uCouleur: { value: lin(L.brouillard.couleur).multiplyScalar(1.15) }, uTemps: new UTemps(), uForce: { value: CM ? 0.24 : 0.42 } },
     vertexShader: `varying vec2 vUv; varying float vGraine; attribute float aGraine;
       void main() { vUv = uv; vGraine = aGraine; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4( position, 1.0 ); }`,
     fragmentShader: `uniform vec3 uCouleur; uniform float uTemps; uniform float uForce; varying vec2 vUv; varying float vGraine;
@@ -737,7 +765,11 @@ export async function creerDecor({ scene, base }) {
   scene.add(lueur);
 
   const v = new THREE.Vector3();
-  function update(t, camera, heros) {
+  /** Une image : t en argument (menu.js) ou, absent (§ E6.U1, decor-titre.js), lu dans horloge[0] (§ V). */
+  const HD = horloge || new Float64Array(1);
+  function update(t0, camera, heros) {
+    if (t0 !== undefined) HD[0] = t0;
+    const t = HD[0]; // lu dans l'horloge : jamais étiqueté (undefined ou flottant), aucune boîte (§ V)
     cielMesh.position.copy(camera.position);
     cielMat.uniforms.uTemps.value = t;
     if (heliceMenu) heliceMenu.rotation.y = t * PEINT.carte.helices.vitesse;
@@ -770,5 +802,5 @@ export async function creerDecor({ scene, base }) {
   }
 
   void decorAutour;
-  return { solY, update, liberer, soleil, dirSoleil: dir, rocher };
+  return { solY, solYT, update, liberer, soleil, dirSoleil: dir, rocher };
 }

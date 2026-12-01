@@ -369,6 +369,7 @@ export const EFLAG = Object.freeze({
   SHIELD_DRONE: 16, // drone-bouclier du boss : jamais replacé
   GUARD: 32, // garde d'une capsule de ravitaillement (§ E1.C) : sur place tant que le héros est loin, jamais replacé
   ELITE: 64,
+  PANTIN: 128, // § E6.BOSS : pantin du Marionnettiste (au bout d'un fil) — sa place est écrite par boss.js, jamais replacé
 });
 
 /** Genres de zone de danger au sol (src/hazards.js, addF) — étape 1 du plan addictif (§ E1.B). */
@@ -826,6 +827,64 @@ if (CM && RETOUCHES[RETOUCHE]) {
   fusion(PEINT, r);
 }
 export const RETOUCHE_CARTE = { indice: RETOUCHE, noms: RETOUCHES.map((r) => (r ? r.nom : 'Actuelle')) };
+// ----- Branche look-relief (30/11/2026) — Femz : « l'actuel est trop monotone et plat, surtout le texturing et
+// l'éclairage » (réfs : donjons stylisés vus de haut, dalles biseautées, lumières locales colorées, brume). Essai de
+// shader : ?relief=N (ou window.__SR_RELIEF). VALIDÉ par Femz le 30/11 : variante 2 (« Lumière + matière ») = rendu par
+// défaut ; ?relief=0 rend l'ancien sol (rien de compilé en plus), 1 et 3 restent pour comparer.
+//   dalle : taille (m, 0 = pas de dalles), joint (m), biseau (m), pente (force de la normale du biseau)
+//   matiere : variation de valeur par dalle, usure des arêtes, saleté (fbm), grain (micro-relief), echelle de la saleté
+//   courant : paquets ROUGES qui partent du processeur et courent sur les pistes du plan cuit, SEULEMENT pendant un
+//             boss (fondu, battement) ; les lampes fixes au pied des composants ont été refusées (« pas de logique »)
+//   ambiance : multiplicateur RVB du ciel (ombres teintées) ; brume : voile coloré vers les bords de l'écran
+//   peint : clés de PEINT remplacées (soleil, post…)
+export const RELIEFS = [
+  null,
+  {
+    nom: 'Lumière seule',
+    relief: { courant: { gain: 1.2, traine: 10, part: 0.5 }, ambiance: [0.8, 0.75, 1.25], brume: { force: 0.55 } },
+    peint: { post: { contraste: 0.38, vignette: 0.42, vignetteDebut: 0.42 } },
+  },
+  {
+    nom: 'Lumière + matière',
+    relief: {
+      courant: { gain: 1.2, traine: 10, part: 0.5 }, ambiance: [0.8, 0.75, 1.25], brume: { force: 0.55 },
+      dalle: { taille: 6, joint: 0.035, biseau: 0.16, pente: 0.9 },
+      matiere: { variation: 0.1, usure: 0.25, salete: 0.55, grain: 0.35, echelle: 0.11 },
+    },
+    peint: { soleil: { elevationDeg: 40 }, post: { contraste: 0.38, vignette: 0.42, vignetteDebut: 0.42 } },
+  },
+  {
+    nom: 'Dalles (réf)',
+    relief: {
+      courant: { gain: 1.2, traine: 10, part: 0.5 }, ambiance: [0.8, 0.72, 1.3], brume: { force: 0.6 },
+      dalle: { taille: 3.2, joint: 0.08, biseau: 0.32, pente: 2.6, fissures: 0.2 },
+      matiere: { variation: 0.3, usure: 0.55, salete: 0.7, grain: 0.5, echelle: 0.14 },
+    },
+    peint: { soleil: { elevationDeg: 36 }, post: { contraste: 0.42, vignette: 0.45, vignetteDebut: 0.4 } },
+  },
+];
+{
+  const brut = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('relief');
+  const n = Number(brut !== null ? brut : globalThis.__SR_RELIEF ?? 2) | 0; // 2 = validé (Femz 30/11)
+  const v = CM ? RELIEFS[n] || null : null;
+  PEINT.relief = {
+    actif: !!v,
+    variante: n,
+    nom: v ? v.nom : 'Actuel',
+    dalle: { taille: 0, joint: 0.05, biseau: 0.2, pente: 1, fissures: 0 },
+    matiere: { variation: 0, usure: 0, salete: 0, grain: 0, echelle: 0.12 },
+    // courant dans les pistes (Femz 30/11, choisi après les lampes refusées). part : fraction de la carte allumée par
+    // paquet ; traine : exposant (grand = court) ; halo : lueur autour des pistes ; repos : lueur des bus d'alimentation
+    // Femz 30/11 : en ROUGE et SEULEMENT pendant un boss (fondu d'entrée / sortie en s), avec un battement (Hz, profondeur)
+    courant: { gain: 0, vitesse: 9, periode: 16, halo: 0.35, repos: 0.06, part: 0.45, traine: 5, couleur: 0xff2438, bossSeul: true, fondu: 1.2, battement: 1.1, profondeur: 0.45 },
+    ambiance: [1, 1, 1],
+    brume: { couleur: 0x1d3b5c, debut: 0.35, fin: 1.0, force: 0 },
+  };
+  if (v) {
+    fusion(PEINT.relief, v.relief || {});
+    fusion(PEINT, v.peint || {});
+  }
+}
 // ===== fin de la section « rendu:peint » =====
 
 // ===== début de la section « modeles » (dans fondation:sections) =====
@@ -1126,6 +1185,40 @@ export const DEBUG = {
   fpsWindow: 1.0, // s — fenêtre de la moyenne de cadence
 };
 //#endregion fondation:sections
+
+//#region e6:FLUX
+// ----- FLUX : champ de flux des robots au sol (Femz, 01/12 : « les robots contournent » ; docs/carte-megabonk/) ------
+// Sur la grille de GRID (64 × 64 cases de 2 m), une carte des distances au héros (Dijkstra, 8 voisins, sans couper un
+// coin) est refaite quand le héros change de case. Un robot qui VOIT le héros (ligne droite libre de case en case)
+// marche droit sur lui, comme avant ; un robot caché derrière un obstacle suit la case voisine la plus proche du héros.
+// Les drones (hover > 0) l'ignorent. ?flux=0 coupe le champ (comparaison avec l'ancien comportement).
+export const FLUX = {
+  actif: !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('flux') === '0'),
+  marge: 0.6, // m — ajoutée au rayon d'un obstacle : une case dont le centre y tombe est bloquée (rayon moyen d'un robot)
+  bordArene: 0.6, // m — une case dont le centre est à moins de cette distance hors de l'arène (± WORLD.half) est bloquée
+  periodeMin: 0.1, // s — au plus un recalcul par période, même si le héros traverse plusieurs cases
+  // cases — un robot caché vise la case atteinte après ce nombre de pas du chemin. Mesuré (modèle de tests/e6-FLUX, 1 506
+  // robots) : 1 → 99,9 % arrivés, virage cumulé 14°/s ; 2 → 99,7 %, 37°/s ; 3 → 99,4 %, 100°/s (il coupe le virage,
+  // l'obstacle le renvoie : il oscille). 1 garde le cap le plus calme.
+  anticipation: 1,
+};
+//#endregion e6:FLUX
+
+//#region e6:CARTE
+// ----- CARTE : carte procédurale à la Megabonk (docs/carte-megabonk/conception.md, chantier 2 : générateur seul) -------
+// graine → labyrinthe parfait (arbre couvrant, racine au centre = le processeur) → niveaux : sur un couloir droit de
+// l'arbre, une rampe de ±1 niveau avec la probabilité `volatilite`, une rampe se prolonge dans le même sens → falaises
+// entre voisines de niveaux différents que l'arbre ne relie pas. Toute la carte est accessible par construction.
+// Décisions de Femz (01/12) : 120 m gardés, 0 à 2 niveaux, volatilité ≈ 0,35 (à régler en 3D). Pas encore dans le jeu.
+export const CARTE = {
+  tuiles: 10, // par côté
+  tuile: 12, // m (10 × 12 = WORLD.arenaSize)
+  niveau: 2, // m par niveau
+  niveauxMax: 2, // niveaux 0..niveauxMax
+  volatilite: 0.35, // probabilité d'une rampe sur un couloir droit de l'arbre (Megabonk : 0,8 à 1,0 sur 600-770 m)
+  marche: 0.6, // m : écart de hauteur franchissable entre deux points voisins (au-delà : falaise, on ne peut que sauter en bas)
+};
+//#endregion e6:CARTE
 
 //#region lot:weapons
 // =====================================================================================================
@@ -2352,18 +2445,18 @@ export const PROGRESSION = {
   // mod : clé de l'objet « mods » (state.js) ; op 'add' → mods[mod] += value ; op 'mul' → mods[mod] *= value
   bonuses: [
     // heal (facultatif) : PV rendus au moment du choix, après le recalcul des PV max
-    { id: BONUS.MAX_HP, key: 'maxHp', name: 'Blindage renforcé', desc: '+20 PV max (et soigne 20 PV)', effet: "Vous encaissez plus de coups avant de tomber.", mod: 'maxHpAdd', op: 'add', value: 20, heal: 20, maxStacks: 5 },
-    { id: BONUS.MOVE_SPEED, key: 'moveSpeed', name: 'Servomoteurs', desc: '+8 % de vitesse', effet: "Vous vous déplacez plus vite.", mod: 'moveSpeedMul', op: 'add', value: 0.08, maxStacks: 5 },
+    { id: BONUS.MAX_HP, key: 'maxHp', name: 'Liquide de refroidissement', desc: '+20 PV max (et soigne 20 PV)', effet: "Augmente les PV max pour encaisser plus de coups.", mod: 'maxHpAdd', op: 'add', value: 20, heal: 20, maxStacks: 5 },
+    { id: BONUS.MOVE_SPEED, key: 'moveSpeed', name: 'Servomoteurs', desc: '+8 % de vitesse', effet: "Augmente la vitesse de déplacement.", mod: 'moveSpeedMul', op: 'add', value: 0.08, maxStacks: 5 },
     // § E5.Z (Femz, 21/11) : remplace Aimant / Collecteur ({ key: 'pickupRadius', desc: '+30 % de rayon de collecte',
     // mod: 'pickupRadiusMul', value: 0.3 }) — le rayon de base passe à 7 m ; appliqué par progression.addGemXpF
-    { id: BONUS.XP_GAIN, key: 'xpGain', name: 'Apprentissage', desc: "+15 % d'XP", effet: "Chaque gemme ramassée vous rapporte plus d'XP.", mod: 'xpGainMul', op: 'add', value: 0.15, maxStacks: 5 },
-    { id: BONUS.CRIT, key: 'crit', name: 'Viseur', desc: '+6 % de chance de critique', effet: "Vos coups font plus souvent un critique (dégâts doublés).", mod: 'critChanceAdd', op: 'add', value: 0.06, maxStacks: 5 },
-    { id: BONUS.REGEN, key: 'regen', name: 'Nanoréparation', desc: '+0,6 PV par seconde', effet: "Vous regagnez des PV tout seul, petit à petit.", mod: 'regenPerSec', op: 'add', value: 0.6, maxStacks: 5 },
-    { id: BONUS.DASH_CD, key: 'dashCd', name: 'Propulseurs', desc: '−12 % de recharge du dash', effet: "Votre dash revient plus vite.", mod: 'dashCdMul', op: 'mul', value: 0.88, maxStacks: 5 },
-    { id: BONUS.AREA, key: 'area', name: 'Amplificateur', desc: '+10 % de zone et de portée des armes', effet: "Vos armes touchent plus large et plus loin.", mod: 'areaMul', op: 'add', value: 0.1, maxStacks: 5 },
+    { id: BONUS.XP_GAIN, key: 'xpGain', name: 'Apprentissage', desc: "+15 % d'XP", effet: "Augmente l’XP rapportée par chaque gemme ramassée.", mod: 'xpGainMul', op: 'add', value: 0.15, maxStacks: 5 },
+    { id: BONUS.CRIT, key: 'crit', name: 'Viseur', desc: '+6 % de chance de critique', effet: "Augmente la chance de coup critique (dégâts doublés).", mod: 'critChanceAdd', op: 'add', value: 0.06, maxStacks: 5 },
+    { id: BONUS.REGEN, key: 'regen', name: 'Nanoréparation', desc: '+0,6 PV par seconde', effet: "Régénère des PV tout seul, petit à petit.", mod: 'regenPerSec', op: 'add', value: 0.6, maxStacks: 5 },
+    { id: BONUS.DASH_CD, key: 'dashCd', name: 'Propulseurs', desc: '−12 % de recharge du dash', effet: "Réduit le temps de recharge du dash.", mod: 'dashCdMul', op: 'mul', value: 0.88, maxStacks: 5 },
+    { id: BONUS.AREA, key: 'area', name: 'Amplificateur', desc: '+10 % de zone et de portée des armes', effet: "Augmente la zone et la portée des armes.", mod: 'areaMul', op: 'add', value: 0.1, maxStacks: 5 },
     { id: BONUS.DAMAGE, key: 'damage', name: 'Surcharge', desc: '+10 % de dégâts', effet: "Toutes vos armes font plus de dégâts.", mod: 'damageMul', op: 'add', value: 0.1, maxStacks: 5 },
-    { id: BONUS.FIRE_RATE, key: 'fireRate', name: 'Cadenceur', desc: '+8 % de cadence', effet: "Toutes vos armes tirent plus vite.", mod: 'fireRateMul', op: 'add', value: 0.08, maxStacks: 5 },
-    { id: BONUS.ARMOR, key: 'armor', name: 'Plaques ablatives', desc: '−8 % de dégâts reçus', effet: "Vous perdez moins de PV à chaque coup reçu.", mod: 'damageTakenMul', op: 'mul', value: 0.92, maxStacks: 5 },
+    { id: BONUS.FIRE_RATE, key: 'fireRate', name: 'Cadenceur', desc: '+8 % de cadence', effet: "Augmente la cadence de tir de toutes les armes.", mod: 'fireRateMul', op: 'add', value: 0.08, maxStacks: 5 },
+    { id: BONUS.ARMOR, key: 'armor', name: 'Plaques ablatives', desc: '−8 % de dégâts reçus', effet: "Réduit les dégâts reçus à chaque coup.", mod: 'damageTakenMul', op: 'mul', value: 0.92, maxStacks: 5 },
   ],
 };
 //#endregion lot:progression
@@ -3698,7 +3791,7 @@ WEAPONS.push(
     id: WEAPON.BLADE,
     key: 'blade',
     name: 'Lame de phase',
-    desc: "Balaie un arc devant vous et touche tous les robots proches.",
+    desc: "Balaie un arc devant l’agent et touche tous les robots proches.",
     unlockWave: 1,
     unlockCost: 0,
     lootable: true,
@@ -3943,10 +4036,13 @@ export const RARITY_COUNT = 6;
 export const RARITIES = [
   { key: 'brut', name: 'Brut', color: 0xaeb7c2, levels: 0 },
   { key: 'compile', name: 'Compilé', color: 0x7cff6b, levels: 1 },
-  { key: 'optimise', name: 'Optimisé', color: 0x4da3ff, levels: 2 },
-  { key: 'chiffre', name: 'Chiffré', color: 0xb06cff, levels: 3 },
-  { key: 'noyau', name: 'Noyau', color: 0xffc83d, levels: 0 },
-  { key: 'root', name: 'Root', color: 0xff4b5c, levels: 0 },
+  // Noms renommés par Femz le 29/11 (§ E6.U6) : Optimisé → Rare, Chiffré → Épique, Noyau (puis Doré) → Légendaire, Root
+  // → Divin ; Divin n'est plus rouge (le rouge dit le danger, G19) : couleur de repli nacrée, l'UI le peint multicolore.
+  // Les CLÉS (optimise, chiffre, noyau, root) et RARITY.* ne changent pas : sauvegardes et code intacts.
+  { key: 'optimise', name: 'Rare', color: 0x4da3ff, levels: 2 },
+  { key: 'chiffre', name: 'Épique', color: 0xb06cff, levels: 3 },
+  { key: 'noyau', name: 'Légendaire', color: 0xffc83d, levels: 0 },
+  { key: 'root', name: 'Divin', color: 0xe6d6ff, levels: 0 },
 ];
 /** Genre d'un lot de coffre. */
 export const LOT = Object.freeze({ WEAPON_NEW: 0, WEAPON_UP: 1, ITEM: 2, OVERCHARGE: 3, FRAGMENTS: 4 });
@@ -4021,6 +4117,7 @@ SHOP.upgradePriceMul = 2.5; // prix d'une amélioration = round(upgradeCost × 2
 /** Armes possédées attendues à la FIN de la vague n (1 avant la vague 2), d'après CHESTS.weaponCalendar. */
 export function chestWeaponTarget(wave) {
   let t = 1;
+  if (COFFRES_C6.actif && !COFFRES_C6.armesEnCoffre) return t; // § E6.C6 (G6) : aucune arme au coffre, plus de calendrier
   const C = CHESTS.weaponCalendar;
   for (let k = 0; k < C.length; k++) if (wave >= C[k][0]) t = C[k][1];
   return t;
@@ -4053,7 +4150,7 @@ export function chestRarity(wave, r, minRarity = 0) {
 /** Élites porteuses de la vague n (0 sur une vague de boss). */
 export function carriersForWave(n) {
   if (isBossWave(n)) return 0;
-  const T = CHESTS.carriers;
+  const T = COFFRES_C6.actif ? (COFFRES_R1.actif ? COFFRES_R1.porteuses : COFFRES_C6.porteuses) : CHESTS.carriers; // § E6.C6 (G6) : vagues 2, 4, 6, 8 puis une par vague ; § E6.R1 : porteuses de R1
   for (let k = 0; k < T.length; k++) if (n >= T[k].from && n <= T[k].to) return T[k].count;
   return 0;
 }
@@ -4135,19 +4232,19 @@ export const AGENTS = [
   { id: 0, key: 'eclaireur', name: 'Éclaireur', accent: 0x3fe0d0, signatureKey: 'blaster', signatureName: 'Blaster',
     stats: { maxHp: 100, speedMul: 1, damageTakenMul: 1, dashCdMul: 1 },
     // critDashCut : s retirées à la recharge du dash par coup critique ; critDashCutPerSecond : au plus, par seconde
-    passive: { key: 'reflexe', name: 'Réflexe', critDashCut: 0.15, critDashCutPerSecond: 1.0, desc: "Vos coups critiques font revenir votre dash plus vite (−0,15 s chacun)." },
+    passive: { key: 'reflexe', name: 'Réflexe', critDashCut: 0.15, critDashCutPerSecond: 1.0, desc: "Réduit la recharge du dash à chaque coup critique (−0,15 s chacun)." },
     role: 'Polyvalent', lines: ['Dernier programme de défense encore actif.'] },
   // cape: false : pas de cape (heros-anim ne la crée pas, cape.couper() si elle existe)
   { id: 1, key: 'bastion', name: 'Bastion', accent: 0xffb347, cape: false, signatureKey: 'turret', signatureName: 'Sentinelle',
     stats: { maxHp: 140, speedMul: 0.88, damageTakenMul: 0.85, dashCdMul: 1 },
     // resistToDamage : part des dégâts NON reçus (1 − mods.damageTakenMul) ajoutée à mods.damageMul
-    passive: { key: 'conversion', name: 'Conversion', resistToDamage: 1.0, desc: "Vos protections deviennent de la puissance : +1 % de dégâts pour chaque 1 % de dégâts reçus en moins." },
+    passive: { key: 'conversion', name: 'Conversion', resistToDamage: 1.0, desc: "Convertit les protections en puissance : +1 % de dégâts pour chaque 1 % de dégâts reçus en moins." },
     role: 'Tank', lines: ['Pare-feu lourd. Il encaisse, puis il rend.'] },
   // accent orange choisi par Femz le 15/11 (celui des lumières de agent-shinobi.glb ; HUD, anneau du dash, écran de choix)
   { id: 2, key: 'shinobi', name: 'Shinobi', accent: 0xef9628, signatureKey: 'blade', signatureName: 'Lame de phase',
     stats: { maxHp: 80, speedMul: 1.12, damageTakenMul: 1, dashCdMul: 0.8 },
     // critNear : chance de critique ajoutée quand le robot touché est à moins de critNearDist (m) du héros
-    passive: { key: 'ombre', name: "Frappe de l'ombre", critNear: 0.25, critNearDist: 3, desc: "De près (moins de 3 m), vos coups font plus souvent un critique (+25 % de chance)." },
+    passive: { key: 'ombre', name: "Frappe de l'ombre", critNear: 0.25, critNearDist: 3, desc: "Augmente la chance de critique à moins de 3 m (+25 % de chance)." },
     role: 'Assassin', lines: ['Processus furtif. Fragile, rapide, précis de près.'] },
 ];
 export const CHOICES = {
@@ -4161,44 +4258,37 @@ export const CHOICES = {
 };
 export const AGENT_SCREEN = {
   guardSeconds: 0.35, // clics et touches ignorés à l'ouverture de l'écran
-  survolMs: 120, // grille : une carte n'est visée au survol que si le pointeur s'y arrête (immobile) au moins ce temps
-  // Parallaxe : décalage maximal de chaque couche (fond de grille, cartes, portraits), en px CSS dans la fenêtre de
-  // référence (UI.scale) ; rate : lissage (1/s) ; deadPx : une couche n'est réécrite que si sa cible bouge d'autant.
-  parallax: { layersPx: [6, 12, 20], rate: 8, deadPx: 0.5 },
-  // Barres de la fiche : crans = 3 + (valeur − base) / perPip, bornés à [1, pips]
+  // Barres de la carte d'infos : crans = 3 + (valeur − base) / perPip, bornés à [1, pips] (libellés et icônes : AGENT_PAGE.stats, § E6.U5)
   pips: 5,
   bars: [
     { stat: 'maxHp', label: 'PV', base: 100, perPip: 20 },
     { stat: 'speedMul', label: 'Vitesse', base: 1, perPip: 0.06 },
-    { stat: 'damageTakenMul', label: 'Blindage', base: 1, perPip: -0.075 },
+    // videSiBase (§ E6.U5, retour du 30/11) : aucun blindage (valeur de base) = barre VIDE, comme la valeur « aucun »
+    { stat: 'damageTakenMul', label: 'Blindage', base: 1, perPip: -0.075, videSiBase: true },
     { stat: 'dashCdMul', label: 'Dash', base: 1, perPip: -0.1 },
   ],
-  // Écran Agents (tâche 5, maquette docs/maquettes-ecran-agents/grille-B2.png) : grille des agents puis fiche perso
+  // Écran Agents (tâche 5 ; UNE page depuis § E6.U5 : cartes à gauche, agent au centre, carte d'infos, skins, pied)
   title: 'Agents',
-  lead: 'Chaque agent part avec son arme et change une règle.',
-  textes: { verrou: 'Verrouillé', skins: 'skins', jouer: 'Jouer', retour: 'Retour' },
-  // Fiche perso (tâche 6, maquettes fiche-B5.png et fiche-B2-verrouille.png) : colonne des skins (vignettes VITRINE.vignettes),
-  // le skin visé (choisi : son nom et une ligne ; verrouillé : la condition de son succès), arme de départ (étiquette de
-  // rareté « Root » expliquée au survol), rôle, nom, passif, barres ; « Jouer » rappelle le skin porté quand un skin
-  // verrouillé est visé ; un agent verrouillé : sa condition et sa progression à la place de « Jouer ».
+  textes: { verrou: 'Verrouillé', jouer: 'Jouer', retour: 'Retour' },
+  // Textes de la page (tâche 6, gardés par § E6.U5) : rangée des skins (vignettes VITRINE.vignettes), le skin visé (choisi :
+  // son nom et une ligne ; verrouillé : la condition de son succès), arme de départ (étiquette de rareté « Root »
+  // expliquée au survol) ; « Jouer » rappelle le skin porté quand un skin verrouillé est visé ; un agent verrouillé : sa
+  // condition et sa progression à la place de « Jouer ».
   fiche: {
     skins: 'Skins',
     choisi: 'Choisi',
     skinChoisi: 'Skin choisi',
     armeDepart: 'Arme de départ',
-    passif: 'Passif · ',
     enSkin: 'en skin ',
     chargement: 'Chargement', // vitrine pendant la lecture du modèle de l'agent (§ E5.K)
-    // nom en grand : nomRem (maquette), ramené pour tenir dans colonneRem (largeur de la colonne droite, 22,875 rem, moins
-    // une marge) ; nomChasse : chasse de Determination mesurée sur la maquette (« Shinobi » : 640 px pour 7 lettres à 156,8 px)
-    nomRem: 4.9,
-    colonneRem: 22.4,
+    // nomChasse : chasse de Determination mesurée sur la maquette (« Shinobi » : 640 px pour 7 lettres à 156,8 px) ; sert
+    // à ramener le nom de la carte d'infos à sa largeur (AGENT_PAGE.nomRem, nomLargeurRem)
     nomChasse: 0.583,
     // ligne du skin Standard : « La tenue d'origine du Shinobi. », « … de l'Éclaireur. » (élision devant une voyelle)
     tenueBase: (nom) => "La tenue d'origine " + (/^[AEIOUYÉÈÊÂÎÔH]/i.test(nom) ? "de l'" : 'du ') + nom + '.',
   },
-  rootTag: 'ROOT', // étiquette de l'arme de départ (rareté rouge « Root », § 2.1 de l'étude)
-  rootBulle: 'Root : la rareté la plus haute (6/6). L’arme de départ de cet agent.',
+  rootTag: 'DIVIN', // étiquette de l'arme de départ (rareté « Divin », ex-« Root » : renommée par Femz le 29/11, § E6.U6)
+  rootBulle: 'Divin : la rareté la plus haute (6/6). L’arme de départ de cet agent.',
   // vignettes 48 × 68 (Noyau, fiche, silhouettes du Noyau) et planches animées des cartes (PORTRAIT), même rendu :
   // outils/portraits_agents.mjs
   portraits: ['assets/ui/agents/agent-0.png', 'assets/ui/agents/agent-1.png', 'assets/ui/agents/agent-2.png'],
@@ -4219,9 +4309,10 @@ export function agentSignature(agent) {
   return w >= 0 ? w : WEAPON.BLASTER;
 }
 
-/** Crans (1 à AGENT_SCREEN.pips) de la barre n° bar de la fiche d'un agent. */
+/** Crans (1 à AGENT_SCREEN.pips ; 0 pour une barre videSiBase à sa valeur de base) de la barre n° bar d'un agent. */
 export function agentBarPips(agent, bar) {
   const B = AGENT_SCREEN.bars[bar];
+  if (B.videSiBase && AGENTS[agent].stats[B.stat] === B.base) return 0; // « aucun » : barre vide
   const p = 3 + Math.round((AGENTS[agent].stats[B.stat] - B.base) / B.perPip);
   return p < 1 ? 1 : p > AGENT_SCREEN.pips ? AGENT_SCREEN.pips : p;
 }
@@ -4268,7 +4359,7 @@ export const ITEM_COUNT = 18;
  * Les autres champs sont les réglages propres à l'objet, lus par src/items.js.
  */
 export const ITEMS = [
-  { id: 0, key: 'tesla', name: 'Bobine Tesla', tier: 2, law: 'hyp', a: 0.0526, unit: 'pct', what: 'chance par coup', desc: "Vos coups lancent parfois un éclair qui saute de robot en robot.", pile: "éclair sur 5 robots, 50 % des dégâts du coup",
+  { id: 0, key: 'tesla', name: 'Bobine Tesla', tier: 2, law: 'hyp', a: 0.0526, unit: 'pct', what: 'chance par coup', desc: "Électrise parfois le robot touché : l’éclair saute de robot en robot.", pile: "éclair sur 5 robots, 50 % des dégâts du coup",
     jumps: 5, jumpRange: 6, dmgShare: 0.5, perFrame: 2, color: 0x8fd0ff },
   { id: 1, key: 'cryo', name: 'Cryogel', tier: 1, law: 'hyp', a: 0.1765, unit: 'pct', what: 'chance par coup', desc: "Vos coups gèlent parfois un robot : il n'avance presque plus.", pile: "gel de 1,2 s, vitesse × 0,3",
     seconds: 1.2, factor: 0.3, perFrame: 16, color: 0xbfe8ff },
@@ -4278,21 +4369,21 @@ export const ITEMS = [
     seconds: 3, dps: 15, spread: 2, perFrame: 4, color: 0xff7a1f },
   { id: 4, key: 'detonator', name: 'Charge critique', tier: 3, law: 'lin', base: 2, a: 0.15, max: 5, unit: 'm', what: "rayon de l'explosion", desc: "Vos coups critiques font exploser la cible et blessent les robots autour.", pile: "explosion à 60 % du coup",
     dmgShare: 0.6, perFrame: 3, knockback: 2, trauma: 0.12, color: 0xff9a2e },
-  { id: 5, key: 'scope', name: 'Viseur thermique', tier: 0, law: 'lin', base: 0.1, a: 0.1, max: 2.5, unit: 'crit', what: 'dégâts des critiques', desc: "Vos coups critiques font encore plus de dégâts.",
+  { id: 5, key: 'scope', name: 'Viseur thermique', tier: 0, law: 'lin', base: 0.1, a: 0.1, max: 2.5, unit: 'crit', what: 'dégâts des critiques', desc: "Augmente les dégâts des coups critiques.",
     color: 0xffd23f },
-  { id: 6, key: 'berserk', name: 'Berserk', tier: 2, law: 'lin', base: 0.2, a: 0.2, max: 2, unit: 'plus', what: 'cadence à 0 PV', desc: "Moins il vous reste de PV, plus vos armes tirent vite.", pile: "jusqu'à × 3 au plus",
+  { id: 6, key: 'berserk', name: 'Berserk', tier: 2, law: 'lin', base: 0.2, a: 0.2, max: 2, unit: 'plus', what: 'cadence à 0 PV', desc: "Accélère les tirs de toutes les armes à mesure que les PV baissent.", pile: "jusqu'à × 3 au plus",
     color: 0xff4b5c },
-  { id: 7, key: 'leech', name: 'Siphon', tier: 2, law: 'hyp', a: 0.0526, unit: 'pct', what: 'chance par robot tué', desc: "Les robots que vous tuez vous rendent parfois des PV.", pile: "2 PV par robot, 10 PV par seconde au plus",
+  { id: 7, key: 'leech', name: 'Siphon', tier: 2, law: 'hyp', a: 0.0526, unit: 'pct', what: 'chance par robot tué', desc: "Rend parfois des PV quand un robot est tué.", pile: "2 PV par robot, 10 PV par seconde au plus",
     heal: 2, color: 0x5cff8a },
-  { id: 8, key: 'shield', name: 'Pare-feu', tier: 2, law: 'inv', base: 12, a: 0.15, min: 2, unit: 's', what: 'recharge', desc: "Un bouclier encaisse 40 PV de dégâts, puis se recharge.",
+  { id: 8, key: 'shield', name: 'Pare-feu', tier: 2, law: 'inv', base: 12, a: 0.15, min: 2, unit: 's', what: 'recharge', desc: "Ajoute un bouclier qui encaisse 40 PV de dégâts, puis se recharge.",
     radius: 1.5, color: 0x4da3ff },
   { id: 9, key: 'reactive', name: 'Coque réactive', tier: 0, law: 'lin', base: 15, a: 15, unit: 'n', what: "dégâts de l'onde", desc: "Quand vous êtes touché, une onde blesse et repousse les robots autour de vous.", pile: "onde de 4 m, une fois toutes les 2 s au plus",
     radius: 4, cooldown: 2, knockback: 9, color: 0xfff1c9 },
   { id: 10, key: 'dashcore', name: 'Moteur cinétique', tier: 1, law: 'lin', base: 30, a: 30, unit: 'n', what: 'dégâts du dash', desc: "Votre dash blesse tous les robots qu'il traverse.",
     halfWidth: 1.1, color: 0x3fe0d0 },
-  { id: 11, key: 'overclock', name: 'Overclock', tier: 0, law: 'lin', base: 0.06, a: 0.06, max: 1.5, unit: 'plus', what: 'cadence', desc: "Vos armes tirent plus vite, mais vous avez moins de PV max.", pile: "−3 PV max par pile (jamais sous 40 PV max)",
+  { id: 11, key: 'overclock', name: 'Overclock', tier: 0, law: 'lin', base: 0.06, a: 0.06, max: 1.5, unit: 'plus', what: 'cadence', desc: "Accélère les tirs des armes, mais réduit les PV max.", pile: "−3 PV max par pile (jamais sous 40 PV max)",
     hpPerStack: 3, minMaxHp: 40, color: 0xffc83d },
-  { id: 12, key: 'drone', name: 'Drone compagnon', tier: 3, law: 'lin', base: 1, a: 0.25, unit: 'mul', what: 'dégâts du drone', desc: "Un drone allié vous suit et tire comme un blaster.", pile: "2e drone à 5 piles, 3e à 10",
+  { id: 12, key: 'drone', name: 'Drone compagnon', tier: 3, law: 'lin', base: 1, a: 0.25, unit: 'mul', what: 'dégâts du drone', desc: "Ajoute un drone allié qui suit l’agent et tire comme un blaster.", pile: "2e drone à 5 piles, 3e à 10",
     counts: [1, 5, 10], range: 11, orbit: 2.1, height: 1.6, spin: 1.4, bob: 0.12, scale: 1.1, model: 'drone-allie.glb', color: 0x3fe0d0 }, // scale 1,1 : 0,55 m de haut (à 0,55 il ne se lisait pas à l'échelle du jeu, planche du 15/11)
   { id: 13, key: 'capacitor', name: 'Condensateur', tier: 2, law: 'inv', base: 150, a: 0.2, min: 25, unit: 'kills', what: 'robots tués par impulsion', desc: "Après un certain nombre de robots tués, une impulsion frappe tous les robots à l'écran.", pile: "impulsion de 40 dégâts + 10 par pile",
     dmgBase: 40, dmgPerStack: 10, radius: 24, trauma: 0.18, color: 0x4da3ff },
@@ -4300,7 +4391,7 @@ export const ITEMS = [
     shards: 4, dmgBase: 8, dmgPerStack: 2, range: 5, perFrame: 6, color: 0xaeb7c2 },
   { id: 15, key: 'magnet', name: 'Aimant à fragments', tier: 0, law: 'lin', base: 0.08, a: 0.08, max: 2, unit: 'plus', what: 'fragments ramassés', desc: "Chaque fragment ramassé vaut plus : plus d'achats chez le marchand.",
     color: 0x3fe0d0 },
-  { id: 16, key: 'luck', name: 'Puce de chance', tier: 1, law: 'hyp', a: 0.1, unit: 'pct', what: 'chance par lot', desc: "Les lots des coffres sortent parfois une rareté au-dessus.",
+  { id: 16, key: 'luck', name: 'Puce de chance', tier: 1, law: 'hyp', a: 0.1, unit: 'pct', what: 'chance par lot', desc: "Monte parfois d’une rareté les lots des coffres.",
     color: 0x7cff6b },
   { id: 17, key: 'save', name: 'Sauvegarde', tier: 3, law: 'lin', base: 0.3, a: 0.05, max: 0.8, unit: 'pv', what: 'PV rendus', desc: "Une fois par vague, un coup qui devait vous tuer est annulé et vous rend des PV (CTRL+Z).",
     purgeRadius: 9, color: 0xb06cff },
@@ -4322,15 +4413,15 @@ export const ITEM_RULES = {
  * enabled reste false, rien ne fusionne ; items.js sait déjà remplacer deux objets par l'objet né (items.fuse).
  */
 export const FUSIONS = [
-  { id: 0, key: 'orage', name: 'Orage glacé', a: 0, b: 1, enabled: false, rule: "L'éclair gèle chaque robot qu'il touche, et saute 2 fois plus loin vers un robot gelé." },
-  { id: 1, key: 'malware', name: 'Malware', a: 2, b: 3, enabled: false, rule: "Un robot qui meurt infecté ET en feu laisse un nuage toxique pendant 3 s." },
-  { id: 2, key: 'reaction', name: 'Réaction en chaîne', a: 4, b: 5, enabled: false, rule: "L'explosion d'un critique peut elle-même être critique (une seule fois)." },
-  { id: 3, key: 'retroaction', name: 'Boucle de rétroaction', a: 6, b: 7, enabled: false, rule: "Sous 30 % de PV, le Berserk tire comme à 0 PV et le Siphon rend 2 fois plus de PV." },
-  { id: 4, key: 'parefeu-actif', name: 'Pare-feu actif', a: 8, b: 9, enabled: false, rule: "Quand le bouclier tombe, il déclenche l'onde de la coque, avec 3 fois ses dégâts." },
-  { id: 5, key: 'surregime', name: 'Surrégime', a: 10, b: 11, enabled: false, rule: "Après un dash, vos armes tirent 2 fois plus vite pendant 2 s." },
+  { id: 0, key: 'orage', name: 'Orage glacé', a: 0, b: 1, enabled: false, rule: "Gèle chaque robot touché par l’éclair, qui saute 2 fois plus loin vers un robot gelé." },
+  { id: 1, key: 'malware', name: 'Malware', a: 2, b: 3, enabled: false, rule: "Laisse un nuage toxique pendant 3 s quand un robot meurt infecté ET en feu." },
+  { id: 2, key: 'reaction', name: 'Réaction en chaîne', a: 4, b: 5, enabled: false, rule: "Permet à l’explosion d’un critique d’être elle-même critique (une seule fois)." },
+  { id: 3, key: 'retroaction', name: 'Boucle de rétroaction', a: 6, b: 7, enabled: false, rule: "Renforce le Berserk et le Siphon sous 30 % de PV : tirs comme à 0 PV, 2 fois plus de PV rendus." },
+  { id: 4, key: 'parefeu-actif', name: 'Pare-feu actif', a: 8, b: 9, enabled: false, rule: "Déclenche l’onde de la coque quand le bouclier tombe, avec 3 fois ses dégâts." },
+  { id: 5, key: 'surregime', name: 'Surrégime', a: 10, b: 11, enabled: false, rule: "Fait tirer les armes 2 fois plus vite pendant 2 s après un dash." },
   { id: 6, key: 'essaim', name: 'Essaim de garde', a: 12, b: 13, enabled: false, rule: "À chaque impulsion du Condensateur, chaque drone tire une salve tout autour de lui." },
-  { id: 7, key: 'recyclage', name: 'Recyclage', a: 14, b: 15, enabled: false, rule: "Un robot tué par un éclat lâche 2 fois plus de fragments." },
-  { id: 8, key: 'restauration', name: 'Point de restauration', a: 16, b: 17, enabled: false, rule: "Quand la Sauvegarde vous sauve, un coffre gratuit s'ouvre à la fin de la vague." },
+  { id: 7, key: 'recyclage', name: 'Recyclage', a: 14, b: 15, enabled: false, rule: "Fait lâcher 2 fois plus de fragments aux robots tués par un éclat." },
+  { id: 8, key: 'restauration', name: 'Point de restauration', a: 16, b: 17, enabled: false, rule: "Ouvre un coffre gratuit à la fin de la vague quand la Sauvegarde a sauvé l’agent." },
 ];
 export const FUSION_COUNT = 9;
 
@@ -4468,7 +4559,7 @@ export const CARRIER_RARITY = {
     { to: 14, w: [38, 33, 20, 9] },
     { to: Infinity, w: [30, 32, 24, 14] },
   ],
-  labels: ['CACHE BRUTE', 'CACHE COMPILÉE', 'CACHE OPTIMISÉE', 'CACHE CHIFFRÉE'],
+  labels: ['CACHE BRUTE', 'CACHE COMPILÉE', 'CACHE RARE', 'CACHE ÉPIQUE'], // § E6.U6 : Rare, Épique (Femz, 29/11)
   ringGain: [1.6, 1.6, 1.8, 2.0], // × RARITIES[r].color (anneau additif sur le sol vert : réglé sur la planche)
 };
 /** Rareté d'une porteuse à la vague n : r ∈ [0, 1) → RARITY.BRUT … CHIFFRE. */
@@ -4566,7 +4657,7 @@ export const ELITES = {
 // Pas de drapeau gelé touché : constante à côté de CHEST_FLAG (comme LOT_EVOLUTION, § E3.0.2). Coffre du boss.
 export const CHEST_FLAG_BOSS = 4;
 // Noyau et Root ont leur anneau, leur bannière (tables de l'étape 2 allongées, à l'évaluation du module).
-CARRIER_RARITY.labels.push('CACHE NOYAU', 'CACHE ROOT');
+CARRIER_RARITY.labels.push('CACHE LÉGENDAIRE', 'CACHE DIVINE'); // § E6.U6 : Légendaire, Divin (Femz, 29/11)
 CARRIER_RARITY.ringGain.push(1.7, 1.9);
 /**
  * Icônes des 6 modificateurs (12 × 12, « # » = pixel allumé, liseré rouge ajouté au rendu) et cercle de la bulle du
@@ -4600,7 +4691,10 @@ export function eliteModChance(n) {
 /** Taille du coffre (1, 3 ou 5) : rareté de la porteuse (ou du boss), r ∈ [0, 1) pour la part « Chiffré → 3 ». */
 export function eliteChestSize(rarity, isBoss, rank, r) {
   const S = ELITES.chestSize;
-  if (isBoss) return rank >= 2 ? S.boss2 : S.boss1;
+  if (isBoss) {
+    if (COFFRES_R1.actif) return rank >= COFFRES_R1.boss.rangBoss5 ? COFFRES_R1.boss.boss5 : rank >= 2 ? COFFRES_R1.boss.boss2 : COFFRES_R1.boss.boss1; // § E6.R1
+    return rank >= 2 ? S.boss2 : S.boss1;
+  }
   if (rarity >= RARITY.ROOT) return S.root;
   if (rarity === RARITY.NOYAU) return S.noyau;
   if (rarity === RARITY.CHIFFRE) return r < S.chiffreBig ? 3 : 1;
@@ -5201,33 +5295,33 @@ export const EVOLUTION_RULES = {
   shotHeight: 1.0, // m — hauteur de vol des projectiles évolués (dessin)
 };
 export const EVOLUTIONS = [
-  { id: 0, key: 'canon-chiffre', name: 'Canon chiffré', weapon: 'blaster', item: 'scope', partner: null, rule: "Chaque coup critique tire une 2e balle qui traverse 8 robots.",
+  { id: 0, key: 'canon-chiffre', name: 'Canon chiffré', weapon: 'blaster', item: 'scope', partner: null, rule: "Ajoute à chaque coup critique une 2e balle qui traverse 8 robots.",
     share: 1.0, pierce: 8, speed: 34, range: 24, radius: 0.35, perFrame: 6 },
-  { id: 1, key: 'couronne-scies', name: 'Couronne de scies', weapon: 'orbitals', item: 'overclock', partner: null, rule: "L'orbite des disques grandit et rétrécit (× 0,6 à × 1,8) ; un disque qui tue lance une mini-scie.",
+  { id: 1, key: 'couronne-scies', name: 'Couronne de scies', weapon: 'orbitals', item: 'overclock', partner: null, rule: "Fait grandir et rétrécir l’orbite des disques (× 0,6 à × 1,8) ; un disque qui tue lance une mini-scie.",
     breatheMin: 0.6, breatheMax: 1.8, breathePeriod: 2.4, share: 0.8, pierce: 2, speed: 18, range: 9, radius: 0.4, perFrame: 3 },
-  { id: 2, key: 'brise-ligne', name: 'Brise-ligne', weapon: 'shotgun', item: 'dashcore', partner: null, rule: "Chaque dash tire autour de vous un anneau de 24 plombs.",
+  { id: 2, key: 'brise-ligne', name: 'Brise-ligne', weapon: 'shotgun', item: 'dashcore', partner: null, rule: "Tire un anneau de 24 plombs autour de l’agent à chaque dash.",
     pellets: 24, share: 0.6, pierce: 1, speed: 26, range: 10, radius: 0.35 },
-  { id: 3, key: 'essaim', name: 'Essaim à fragmentation', weapon: 'rockets', item: 'detonator', partner: null, rule: "Chaque roquette éclate en 6 petites roquettes.",
+  { id: 3, key: 'essaim', name: 'Essaim à fragmentation', weapon: 'rockets', item: 'detonator', partner: null, rule: "Fait éclater chaque roquette en 6 petites roquettes.",
     sub: 6, share: 0.35, blast: 1.8, speed: 15, range: 5, radius: 0.3 },
-  { id: 4, key: 'lame-fantome', name: 'Lame fantôme', weapon: 'blade', item: 'berserk', partner: null, rule: "Chaque coup laisse une image de la lame qui refrappe 0,3 s après.",
+  { id: 4, key: 'lame-fantome', name: 'Lame fantôme', weapon: 'blade', item: 'berserk', partner: null, rule: "Laisse à chaque coup une image de la lame qui refrappe 0,3 s après.",
     delay: 0.3, share: 0.6 },
-  { id: 5, key: 'coupe-circuit', name: 'Coupe-circuit', weapon: 'katana', item: 'leech', partner: null, rule: "Le dernier coup du combo vous rend 4 PV et recharge aussitôt votre dash.",
+  { id: 5, key: 'coupe-circuit', name: 'Coupe-circuit', weapon: 'katana', item: 'leech', partner: null, rule: "Rend 4 PV et recharge aussitôt le dash au dernier coup du combo.",
     heal: 4 },
-  { id: 6, key: 'foudre-ombre', name: "Foudre de l'ombre", weapon: 'flash', item: 'tesla', partner: null, rule: "La frappe lance un éclair sur chaque robot qu'elle tranche.",
+  { id: 6, key: 'foudre-ombre', name: "Foudre de l'ombre", weapon: 'flash', item: 'tesla', partner: null, rule: "Lance un éclair sur chaque robot tranché par la frappe.",
     delay: 0.08, share: 0.7, height: 7 },
   // § E5.AL : catalyseur du Shuriken givré = Éclats ('shrapnel'), posé par la région e5:AL-retrait-cryogel (fin du fichier)
-  { id: 7, key: 'shuriken-givre', name: 'Shuriken givré', weapon: 'boomerang', item: 'cryo', partner: null, rule: "Il gèle les robots qu'il traverse et éclate en 4 morceaux à son retour.",
+  { id: 7, key: 'shuriken-givre', name: 'Shuriken givré', weapon: 'boomerang', item: 'cryo', partner: null, rule: "Gèle les robots traversés, puis éclate en 4 morceaux au retour.",
     slow: 0.2, seconds: 1.5, shards: 4, share: 0.5, pierce: 2, speed: 20, range: 8, radius: 0.35 },
-  { id: 8, key: 'seisme', name: 'Séisme', weapon: 'hammer', item: 'reactive', partner: null, rule: "Une 2e onde, plus large (× 1,6), part 0,4 s après la première.",
+  { id: 8, key: 'seisme', name: 'Séisme', weapon: 'hammer', item: 'reactive', partner: null, rule: "Envoie une 2e onde, plus large (× 1,6), 0,4 s après la première.",
     delay: 0.4, radiusMul: 1.6, share: 0.8, knockback: 7 },
-  { id: 9, key: 'champ-mines', name: 'Champ de mines', weapon: 'mines', item: 'capacitor', partner: null, rule: "Quand le Condensateur envoie son impulsion, toutes vos mines explosent." },
-  { id: 10, key: 'dome-ionique', name: 'Dôme ionique', weapon: 'emp', item: 'shield', partner: null, rule: "Votre bouclier se recharge 2 fois plus vite tant qu'un robot est dans l'aura.",
+  { id: 9, key: 'champ-mines', name: 'Champ de mines', weapon: 'mines', item: 'capacitor', partner: null, rule: "Fait exploser toutes les mines posées à chaque impulsion du Condensateur." },
+  { id: 10, key: 'dome-ionique', name: 'Dôme ionique', weapon: 'emp', item: 'shield', partner: null, rule: "Recharge le bouclier 2 fois plus vite tant qu’un robot est dans l’aura.",
     rechargeMul: 2 },
-  { id: 11, key: 'nappe-virale', name: 'Nappe virale', weapon: 'pool', item: 'virus', partner: null, rule: "Les robots qui marchent dans la flaque sont infectés par le Virus (dégâts × 2).",
+  { id: 11, key: 'nappe-virale', name: 'Nappe virale', weapon: 'pool', item: 'virus', partner: null, rule: "Infecte par le Virus les robots qui marchent dans la flaque (dégâts × 2).",
     virusMul: 2, seconds: 6 },
-  { id: 12, key: 'lance-prisme', name: 'Lance-prisme', weapon: 'rail', item: null, partner: 'ricochet', rule: "Le rayon se divise en 3 rayons qui rebondissent de robot en robot ; le Ricochet disparaît dans cette arme.",
+  { id: 12, key: 'lance-prisme', name: 'Lance-prisme', weapon: 'rail', item: null, partner: 'ricochet', rule: "Divise le rayon en 3 rayons qui rebondissent de robot en robot ; le Ricochet disparaît dans cette arme.",
     rays: 3, spreadDeg: 22, bounces: 3, bounceRange: 9, share: 0.6, pierce: 1, speed: 40, range: 20, radius: 0.35 },
-  { id: 13, key: 'nuage-frag', name: 'Nuage à fragmentation', weapon: 'grenade', item: null, partner: 'smoke', rule: "Chaque grenade laisse une fumée qui explose en 8 éclats ; les Fumigènes disparaissent dans cette arme.",
+  { id: 13, key: 'nuage-frag', name: 'Nuage à fragmentation', weapon: 'grenade', item: null, partner: 'smoke', rule: "Laisse après chaque grenade une fumée qui explose en 8 éclats ; les Fumigènes disparaissent dans cette arme.",
     smokeSeconds: 2.5, smokeRadiusMul: 0.9, shards: 8, share: 0.5, blast: 2.6, blastShare: 0.8, pierce: 2, speed: 16, range: 6, radius: 0.35 },
   { id: 14, key: 'forteresse', name: 'Forteresse', weapon: 'cannon', item: null, partner: 'turret', rule: "Une tourelle lourde à double canon, qui tire aussi des petites salves ; la Sentinelle disparaît dans cette arme.",
     gap: 0.55, salvo: 3, salvoShare: 0.3, salvoSpreadDeg: 10, pierce: 1, speed: 30, range: 16, radius: 0.32 },
@@ -5646,7 +5740,7 @@ export const DEFIS = {
     { key: 'ombre', name: "Agent de l'ombre", cond: DEFI_COND.BOSS_RANG, n: 2, arg: -1, agent: AGENT.SHINOBI, cumul: false, reward: 'skin:shinobi:ombre', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Détruire le boss de rang 2 avec le Shinobi' },
   ],
 };
-export const DEFI_COUNT = 21;
+export let DEFI_COUNT = 21; // § E6.C12 : `let` — la région e6:C12 (fin du fichier) le relit après ses succès (DEFIS.list.length)
 // Son du succès (§ E4.0.3) : découpe de « Nouveau record.wav » (banque de Femz), + 5 demi-tons, 0,9 s. CANDIDAT.
 AUDIO.sounds[SFX.SUCCES] = { dur: 0.9, gain: 0.4, minInterval: 0.5, maxVoices: 1, pitchVar: 0, priority: 2 };
 //#endregion e4:A-meta-defis
@@ -5666,7 +5760,7 @@ export const HUB = {
     { key: 'agents', label: 'Agents' },
     { key: 'collection', label: 'Collection' },
     { key: 'succes', label: 'Succès' },
-    { key: 'deblocages', label: 'Déblocages' },
+    { key: 'deblocages', label: 'Boutique' }, // Femz (28/11) : « Boutique » au lieu de « Déblocages » (clé inchangée)
   ],
   // Parallaxe (§ E4.B.2) : même réglage que l'écran des agents, plus léger — fond de grille, panneau, contenu de l'onglet
   parallax: { layersPx: [4, 8, 14], rate: 8, deadPx: 0.5 },
@@ -5723,7 +5817,8 @@ INPUT.actions.push(['KeyH'], ['Digit4', 'Numpad4']); // ACTION.HUB (17), ACTION.
 // Lignes composées par src/bilan.js (compteurs de damage.js, sans allocation en combat), affichées par src/ui-bilan.js.
 // =====================================================================================================
 export const BILAN = {
-  lignesMax: 8, // lignes visibles du tableau des armes (défilement au-delà)
+  lignesMax: 4, // lignes visibles du tableau des armes (défilement au-delà) ; 8 avant le retour de Femz du 29/11 : le panneau
+  // garde la taille d'une partie à 4 lignes, le tableau défile sur le côté au lieu d'étirer le panneau (ui-pile.css)
   delai: 0.35, // s — la montée des Cycles part après le son de fin de partie
   montee: 1.0, // s — le total des Cycles monte de 0 à sa valeur
   sonEvery: 0.06, // s — son FRAGMENT au plus toutes les 0,06 s pendant la montée (= son minInterval)
@@ -6254,46 +6349,46 @@ RECHARGE.texteEffet = 'Agit quelques secondes, puis se recharge. Chaque niveau :
 // ----- Armes : desc = une ligne (≤ 12 mots) ; detail = la fenêtre de détail -----
 const ARMES_N = {
   blaster: ['Tire tout seul sur le robot le plus proche.', 'Tire tout seul, sans viser, sur le robot le plus proche. Le marchand augmente ses dégâts, sa cadence et son nombre de balles.'],
-  orbitals: ['Des disques tournent autour de vous et coupent les robots proches.', 'Des disques tournent autour de vous quelques secondes et coupent les robots qui s’approchent, puis disparaissent le temps de se recharger.'],
+  orbitals: ['Fait tourner autour de l’agent des disques qui coupent les robots proches.', 'Fait tourner des disques autour de l’agent pendant quelques secondes : ils coupent les robots qui s’approchent, puis disparaissent le temps de se recharger.'],
   shotgun: ['Tire une gerbe de plombs vers le groupe le plus proche.', 'Tire une gerbe de plombs vers le groupe de robots le plus proche. Très fort de près, faible de loin.'],
-  emp: ['Une aura blesse et ralentit les robots autour de vous.', 'Une aura électrique autour de vous blesse et ralentit les robots qui y entrent. Des arcs touchent aussi les robots un peu plus loin.'],
-  rail: ['Un rayon traverse toute une ligne de robots.', 'Un rayon traverse toute une ligne de robots, en visant le plus résistant. Rien ne l’arrête.'],
-  rockets: ['Des roquettes explosent sur le plus gros groupe de robots.', 'Des roquettes partent vers le plus gros groupe de robots et explosent sur une zone. Idéal contre les foules.'],
-  ricochet: ['Un tir qui rebondit d’un robot à l’autre.', 'Un tir qui rebondit d’un robot à l’autre : il touche plusieurs robots d’affilée, même dispersés.'],
-  blade: ['Balaie un arc devant vous et touche tous les robots proches.', 'Un coup de lame balaie un arc devant vous. Tous les robots proches dans cet arc sont touchés.'],
-  turret: ['Pose des tourelles qui tirent seules et repoussent les robots.', 'Pose derrière vous des tourelles qui tirent toutes seules. Un petit champ de force autour d’elles repousse les robots, sans les blesser.'],
+  emp: ['Crée une aura qui blesse et ralentit les robots autour de l’agent.', 'Crée autour de l’agent une aura électrique qui blesse et ralentit les robots qui y entrent. Des arcs touchent aussi les robots un peu plus loin.'],
+  rail: ['Tire un rayon qui traverse toute une ligne de robots.', 'Tire un rayon qui traverse toute une ligne de robots, en visant le plus résistant. Rien ne l’arrête.'],
+  rockets: ['Tire des roquettes qui explosent sur le plus gros groupe de robots.', 'Tire des roquettes vers le plus gros groupe de robots ; elles explosent sur une zone. Idéal contre les foules.'],
+  ricochet: ['Tire une balle qui rebondit d’un robot à l’autre.', 'Tire une balle qui rebondit d’un robot à l’autre : elle touche plusieurs robots d’affilée, même dispersés.'],
+  blade: ['Balaie un arc devant l’agent et touche tous les robots proches.', 'Balaie d’un coup de lame un arc devant l’agent. Touche tous les robots proches dans cet arc.'],
+  turret: ['Pose des tourelles qui tirent seules et repoussent les robots.', 'Pose derrière l’agent des tourelles qui tirent toutes seules. Un petit champ de force autour d’elles repousse les robots, sans les blesser.'],
   pool: ['Lance des flacons : la flaque ronge les robots qui passent.', 'Lance des flacons quelques secondes, puis se recharge. La flaque laissée au sol ronge les robots qui marchent dedans.'],
-  boomerang: ['Traverse les robots à l’aller, puis revient en les retouchant.', 'Lancé quelques secondes, puis se recharge. Il traverse les robots à l’aller, puis revient vers vous en les touchant une seconde fois.'],
-  mines: ['Pose des mines qui explosent quand un robot s’approche.', 'Pose des mines derrière vous. Elles explosent dès qu’un robot s’approche et blessent tout autour.'],
-  katana: ['Grand coup de sabre lent ; ses critiques font d’énormes dégâts.', 'Un grand coup de sabre, lent, devant vous. Ses coups critiques font d’énormes dégâts.'],
+  boomerang: ['Lance un boomerang qui traverse les robots, à l’aller puis au retour.', 'Lance un boomerang pendant quelques secondes, puis se recharge. Il traverse les robots à l’aller, puis revient vers l’agent en les touchant une seconde fois.'],
+  mines: ['Pose des mines qui explosent quand un robot s’approche.', 'Pose des mines derrière l’agent. Elles explosent dès qu’un robot s’approche et blessent tout autour.'],
+  katana: ['Frappe d’un grand coup de sabre lent ; ses critiques font d’énormes dégâts.', 'Frappe d’un grand coup de sabre, lent, devant l’agent. Ses coups critiques font d’énormes dégâts.'],
   grenade: ['Lance des grenades sur les groupes de robots.', 'Lance des grenades sur les groupes de robots quelques secondes, puis se recharge. Chaque grenade explose sur une zone.'],
-  smoke: ['Un nuage aveugle et ralentit les robots ; vos coups y sont critiques.', 'Un nuage de fumée aveugle et ralentit les robots qui y entrent. Tous vos coups dans le nuage sont des coups critiques.'],
+  smoke: ['Crée un nuage qui aveugle et ralentit ; tout coup y est critique.', 'Crée un nuage de fumée qui aveugle et ralentit les robots qui y entrent. Tous les coups portés dans le nuage sont critiques.'],
   flash: ['Sur la touche de frappe : foncez droit devant vous et tranchez tout.', 'Appuyez sur la touche de frappe (réglable dans la pause) : vous filez droit devant vous et tranchez tous les robots sur la ligne.'], // § E5.X4 (audit J3) ; § E5.AB (0.5.13) : la frappe part devant la caméra (Caméra libre) ou dans la direction de marche (Vue fixe)
   cannon: ['Pose un canon lourd : tirs lents mais très puissants.', 'Pose un canon lourd quelques secondes, puis il se replie le temps de se recharger. Il tire lentement, mais chaque tir fait de gros dégâts.'],
-  hammer: ['Frappe le sol : des ondes blessent et repoussent les robots autour.', 'Frappe le sol quelques secondes, puis se recharge. Chaque coup envoie des ondes de choc qui blessent et repoussent tout autour de vous.'],
+  hammer: ['Frappe le sol : des ondes blessent et repoussent les robots autour.', 'Frappe le sol quelques secondes, puis se recharge. Chaque coup envoie des ondes de choc qui blessent et repoussent tout autour de l’agent.'],
 };
 for (const W of WEAPONS) if (ARMES_N[W.key]) [W.desc, W.detail] = ARMES_N[W.key];
 
 // ----- Objets passifs : desc (≤ 12 mots), detail, what (le chiffre), pile (le chiffre par niveau, en court) -----
 const OBJETS_N = {
-  tesla: ['Vos coups lancent parfois un éclair qui saute de robot en robot.', 'Chacun de vos coups a une chance de lancer un éclair. Il saute de robot en robot et blesse chacun.', 'éclair sur 5 robots, 50 % des dégâts du coup'],
-  cryo: ['Vos coups gèlent parfois un robot : il n’avance presque plus.', 'Chacun de vos coups a une chance de geler le robot touché. Gelé, il n’avance presque plus pendant un court moment.', 'gel de 1,2 s, vitesse × 0,3'],
-  virus: ['Vos coups infectent les robots : ils perdent des PV pendant 4 s.', 'Quand un robot est proche, le virus agit quelques secondes : chacun de vos coups infecte le robot touché, qui perd des PV pendant 4 s. Puis il se recharge.', null],
-  burn: ['Vos coups mettent parfois le feu, qui se propage aux voisins.', 'Quand un robot est proche, l’effet agit quelques secondes : vos coups mettent parfois le feu. Un robot qui meurt en brûlant enflamme ses voisins. Puis il se recharge.', 'feu de 3 s à 15 PV/s, voisins à 2 m'],
-  detonator: ['Vos coups critiques font exploser la cible sur ses voisins.', 'Quand un robot est proche, l’effet agit quelques secondes : chaque coup critique fait exploser la cible et blesse les robots autour. Puis il se recharge.', 'explosion à 60 % du coup'],
-  scope: ['Vos coups critiques font encore plus de dégâts.', 'Vos coups critiques, ces coups plus forts qui tombent au hasard, font encore plus de dégâts.', null],
-  berserk: ['Moins il vous reste de PV, plus vos armes tirent vite.', 'Plus vos PV baissent, plus toutes vos armes tirent vite, jusqu’à trois fois plus vite près de 0 PV.', 'max × 3'],
-  leech: ['Les robots que vous tuez vous rendent parfois des PV.', 'Chaque robot que vous tuez a une chance de vous rendre des PV.', '2 PV par robot, max 10 PV par seconde'],
-  shield: ['Un bouclier encaisse 40 PV de dégâts, puis se recharge.', 'Un bouclier encaisse jusqu’à 40 PV de dégâts à votre place ; le coup qui le vide est arrêté en entier. Il se recharge ensuite tout seul.', null],
-  reactive: ['Touché, vous lâchez une onde qui blesse et repousse les robots.', 'Quand un robot est proche, l’effet agit quelques secondes : chaque coup reçu lâche une onde qui blesse et repousse les robots autour de vous. Puis il se recharge.', 'onde de 4 m, max 1 par seconde'],
-  dashcore: ['Votre dash blesse tous les robots qu’il traverse.', 'Votre dash blesse tous les robots qu’il traverse. Foncez dans la foule.', null],
-  overclock: ['Vos armes tirent plus vite, mais vous avez moins de PV max.', 'Toutes vos armes tirent plus vite. En échange, vos PV max baissent un peu à chaque niveau.', '−3 PV max par niveau (min 40 PV max)'],
-  drone: ['Un drone allié vous suit et tire comme un blaster.', 'Un drone allié vous suit et tire tout seul sur les robots, comme un blaster. D’autres drones vous rejoignent aux niveaux 5 et 10.', '2e drone au niveau 5, 3e au niveau 10'],
-  capacitor: ['Tuez des robots : une impulsion frappe tous ceux à l’écran.', 'Chaque robot tué charge le condensateur. Une fois chargé, quand un robot est proche, il lâche une impulsion qui frappe tous les robots à l’écran. Puis il se recharge.', '40 dégâts + 10 par niveau'],
-  shrapnel: ['Les robots tués projettent parfois des éclats sur leurs voisins.', 'Quand un robot est proche, l’effet agit quelques secondes : les robots que vous tuez projettent parfois des éclats sur leurs voisins. Puis il se recharge.', '4 éclats de 8 dégâts + 2 par niveau'],
-  magnet: ['Chaque fragment ramassé vaut plus : plus d’achats chez le marchand.', 'Chaque fragment ramassé vaut plus. Les fragments servent à acheter des améliorations chez le marchand.', null],
-  luck: ['Les lots des coffres sortent parfois une rareté au-dessus.', 'Quand vous ouvrez un coffre, chaque lot a une chance de monter d’une rareté.', null],
-  save: ['Une fois par vague, annule un coup qui devait vous tuer.', 'Une fois par vague, un coup qui devait vous tuer est annulé et vous rend des PV. C’est le CTRL+Z de l’agent.', null],
+  tesla: ['Électrise parfois le robot touché : l’éclair saute de robot en robot.', 'Donne à chaque coup une chance de lancer un éclair. Il saute de robot en robot et blesse chacun.', 'éclair sur 5 robots, 50 % des dégâts du coup'],
+  cryo: ['Gèle parfois le robot touché : il n’avance presque plus.', 'Donne à chaque coup une chance de geler le robot touché. Gelé, il n’avance presque plus pendant un court moment.', 'gel de 1,2 s, vitesse × 0,3'],
+  virus: ['Infecte les robots touchés : ils perdent des PV pendant 4 s.', 'Agit quelques secondes quand un robot est proche : chaque coup infecte le robot touché, qui perd des PV pendant 4 s. Puis se recharge.', null],
+  burn: ['Enflamme parfois le robot touché ; le feu se propage aux voisins.', 'Agit quelques secondes quand un robot est proche : chaque coup peut mettre le feu. Un robot qui meurt en brûlant enflamme ses voisins. Puis se recharge.', 'feu de 3 s à 15 PV/s, voisins à 2 m'],
+  detonator: ['Fait exploser sur ses voisins la cible d’un coup critique.', 'Agit quelques secondes quand un robot est proche : chaque coup critique fait exploser la cible et blesse les robots autour. Puis se recharge.', 'explosion à 60 % du coup'],
+  scope: ['Augmente les dégâts des coups critiques.', 'Augmente encore les dégâts des coups critiques, ces coups plus forts qui tombent au hasard.', null],
+  berserk: ['Accélère toutes les armes à mesure que les PV baissent.', 'Accélère les tirs de toutes les armes à mesure que les PV baissent, jusqu’à trois fois plus vite près de 0 PV.', 'max × 3'],
+  leech: ['Rend parfois des PV quand un robot est tué.', 'Donne à chaque robot tué une chance de rendre des PV.', '2 PV par robot, max 10 PV par seconde'],
+  shield: ['Ajoute un bouclier qui encaisse 40 PV de dégâts, puis se recharge.', 'Ajoute un bouclier qui encaisse jusqu’à 40 PV de dégâts à la place de l’agent ; le coup qui le vide est arrêté en entier. Il se recharge ensuite tout seul.', null],
+  reactive: ['Blesse et repousse les robots d’une onde à chaque coup reçu.', 'Agit quelques secondes quand un robot est proche : chaque coup reçu lâche une onde qui blesse et repousse les robots autour de l’agent. Puis se recharge.', 'onde de 4 m, max 1 par seconde'],
+  dashcore: ['Blesse tous les robots traversés pendant le dash.', 'Blesse tous les robots traversés pendant le dash. Idéal pour foncer dans la foule.', null],
+  overclock: ['Accélère les tirs des armes, mais réduit les PV max.', 'Toutes vos armes tirent plus vite. En échange, vos PV max baissent un peu à chaque niveau.', '−3 PV max par niveau (min 40 PV max)'],
+  drone: ['Ajoute un drone allié qui suit l’agent et tire comme un blaster.', 'Un drone allié vous suit et tire tout seul sur les robots, comme un blaster. D’autres drones vous rejoignent aux niveaux 5 et 10.', '2e drone au niveau 5, 3e au niveau 10'],
+  capacitor: ['Charge à chaque robot tué une impulsion qui frappe tout l’écran.', 'Se charge à chaque robot tué. Une fois chargé, lâche une impulsion qui frappe tous les robots à l’écran dès qu’un robot est proche. Puis se recharge.', '40 dégâts + 10 par niveau'],
+  shrapnel: ['Projette parfois des éclats d’un robot tué sur ses voisins.', 'Agit quelques secondes quand un robot est proche : chaque robot tué projette parfois des éclats sur ses voisins. Puis se recharge.', '4 éclats de 8 dégâts + 2 par niveau'],
+  magnet: ['Augmente la valeur des fragments : plus d’achats chez le marchand.', 'Augmente la valeur de chaque fragment ramassé. Les fragments servent à acheter des améliorations chez le marchand.', null],
+  luck: ['Monte parfois d’une rareté les lots des coffres.', 'Donne à chaque lot d’un coffre ouvert une chance de monter d’une rareté.', null],
+  save: ['Annule un coup mortel, une fois par vague.', 'Annule un coup mortel une fois par vague et rend des PV à la place. C’est le CTRL+Z de l’agent.', null],
 };
 for (const I of ITEMS) if (OBJETS_N[I.key]) [I.desc, I.detail, I.pile] = OBJETS_N[I.key];
 
@@ -6303,31 +6398,31 @@ for (const I of ITEMS) if (OBJETS_N[I.key]) [I.desc, I.detail, I.pile] = OBJETS_
 // son Moteur cinétique blesse les robots pris dans l'onde d'atterrissage (src/dash-agents.js onde → items.frapperBond).
 export const TEXTES_AGENT = {
   [AGENT.BASTION]: {
-    bonus: { dashCd: { desc: '−12 % de recharge du bond', effet: 'Votre bond revient plus vite.' } },
+    bonus: { dashCd: { desc: '−12 % de recharge du bond', effet: 'Réduit le temps de recharge du bond.' } },
     objets: {
       dashcore: {
         what: 'dégâts du bond',
-        desc: 'Votre bond blesse les robots là où vous atterrissez.',
-        detail: 'À chaque atterrissage de votre bond, l’onde de choc blesse tous les robots qu’elle touche.',
+        desc: 'Blesse les robots au point d’atterrissage du bond.',
+        detail: 'Blesse, à chaque atterrissage du bond, tous les robots touchés par l’onde de choc.',
       },
     },
     // Femz, 22/11 : « fais aussi les lignes de fusion Brise-ligne et Surrégime »
-    evolutions: { 'brise-ligne': { rule: 'Chaque bond tire autour de vous un anneau de 24 plombs.' } },
-    fusions: { surregime: { rule: 'Après un bond, vos armes tirent 2 fois plus vite pendant 2 s.' } },
+    evolutions: { 'brise-ligne': { rule: 'Tire un anneau de 24 plombs autour de l’agent à chaque bond.' } },
+    fusions: { surregime: { rule: 'Fait tirer les armes 2 fois plus vite pendant 2 s après un bond.' } },
   },
   // Femz, 22/11 : « fais pareil pour le Shinobi ». Son pas de l'ombre est une téléportation : le Moteur cinétique blesse
   // déjà les robots entre le départ et l'arrivée (balayage d'une image, items.js dashSweep) — seuls les textes changent.
   [AGENT.SHINOBI]: {
-    bonus: { dashCd: { desc: '−12 % de recharge du pas de l’ombre', effet: 'Votre pas de l’ombre revient plus vite.' } },
+    bonus: { dashCd: { desc: '−12 % de recharge du pas de l’ombre', effet: 'Réduit le temps de recharge du pas de l’ombre.' } },
     objets: {
       dashcore: {
         what: 'dégâts du pas de l’ombre',
-        desc: 'Votre pas de l’ombre tranche les robots que vous traversez.',
-        detail: 'Quand vous disparaissez puis réapparaissez, les robots entre votre départ et votre arrivée sont blessés.',
+        desc: 'Tranche les robots traversés par le pas de l’ombre.',
+        detail: 'Blesse, à chaque pas de l’ombre, les robots entre le point de départ et le point d’arrivée.',
       },
     },
-    evolutions: { 'brise-ligne': { rule: 'Chaque pas de l’ombre tire autour de vous un anneau de 24 plombs.' } },
-    fusions: { surregime: { rule: 'Après un pas de l’ombre, vos armes tirent 2 fois plus vite pendant 2 s.' } },
+    evolutions: { 'brise-ligne': { rule: 'Tire un anneau de 24 plombs autour de l’agent à chaque pas de l’ombre.' } },
+    fusions: { surregime: { rule: 'Fait tirer les armes 2 fois plus vite pendant 2 s après un pas de l’ombre.' } },
   },
 };
 const TEXTES_BASE = new Map(); // objet de config → copie de ses textes d'origine (prise au premier remplacement)
@@ -6363,15 +6458,15 @@ ITEMS.find((i) => i.key === 'virus').pile = null;
 UTILITIES.categorie = 'Bonus au sol';
 const BONUS_SOL_N = {
   battery: ['Rend de 25 à 75 PV d’un coup.'], // Femz 20/11 soir : bornes 25 / 50 / 75 PV, robots 35 PV
-  magnet: ['Attire vers vous tout le butin de l’arène, coffres compris.'],
+  magnet: ['Attire vers l’agent tout le butin de l’arène, coffres compris.'],
   iem: ['Détruit d’un coup les robots à l’écran, sauf boss et élites.'],
-  stun: ['Les robots à l’écran ne bougent plus pendant 3 s.'],
+  stun: ['Fige les robots à l’écran pendant 3 s.'],
   turbo: ['Pendant 10 s : +30 % de vitesse et +50 % de dégâts.'],
-  compute: ['Pendant 10 s, chaque coup porté vous rapporte un fragment.'],
+  compute: ['Rapporte un fragment par coup porté pendant 10 s.'],
 };
 // Femz 20/11 soir : les bornes ne lâchent plus que des Batteries (toujours une) — les autres bonus tombent des robots
 const BONUS_SOL_DETAIL = 'Bonus à ramasser au sol : il tombe parfois d’un robot détruit. Il disparaît au bout de 30 s.';
-const BONUS_SOL_DETAIL_BATTERIE = 'Bonus à ramasser au sol : chaque borne du décor que vous cassez en lâche une, et il en tombe parfois d’un robot détruit. Elle disparaît au bout de 30 s.';
+const BONUS_SOL_DETAIL_BATTERIE = 'Bonus à ramasser au sol : chaque borne du décor cassée en lâche une, et il en tombe parfois d’un robot détruit. Elle disparaît au bout de 30 s.';
 for (const u of UTILITIES.list) if (BONUS_SOL_N[u.key]) {
   u.desc = BONUS_SOL_N[u.key][0];
   u.detail = u.desc + ' ' + (u.key === 'battery' ? BONUS_SOL_DETAIL_BATTERIE : BONUS_SOL_DETAIL);
@@ -6388,13 +6483,13 @@ CHOICES.itemText.lead = 'Choisissez une carte.';
 FUSION_SCREEN.path = 'AGENT / FUSION D’OBJETS';
 FUSION_SCREEN.lead = 'Deux objets au niveau max fusionnent : une place se libère.';
 FUSION_SCREEN.keeps = 'Garde les effets et les niveaux de';
-FUSION_SCREEN.hint = 'fusionne avec un objet que vous avez';
+FUSION_SCREEN.hint = 'fusionne avec un objet déjà possédé';
 BILAN.textes.objets = 'Objets et dash';
 BILAN.textes.cols = ['Arme', 'Dégâts', 'Tués', 'Part']; // « Kills » avant (anglais)
 
 // ----- Recettes : « salve » retiré (mot vu comme jargon par Femz) -----
-EVOLUTIONS.find((e) => e.key === 'forteresse').rule = 'Une tourelle lourde à double canon, qui tire aussi des rafales de petits obus ; la Sentinelle disparaît dans cette arme.';
-FUSIONS.find((f) => f.key === 'essaim').rule = 'À chaque impulsion du Condensateur, chaque drone tire une rafale tout autour de lui.';
+EVOLUTIONS.find((e) => e.key === 'forteresse').rule = 'Pose une tourelle lourde à double canon, qui tire aussi des rafales de petits obus ; la Sentinelle disparaît dans cette arme.';
+FUSIONS.find((f) => f.key === 'essaim').rule = 'Fait tirer une rafale tout autour de chaque drone à chaque impulsion du Condensateur.';
 
 // ----- Robots de la Collection (fenêtre de détail) : ce qu'ils font, et leur évolution en clair -----
 const ROBOTS_N = [
@@ -6573,7 +6668,7 @@ export const TOAST_SAUVE = Object.freeze({
   SAUVE_PLEIN: 101,
   kicker: 'OBJET RÉCUPÉRÉ',
   nom: 'Sauvegarde · +1 niveau',
-  effet: 'Une fois par vague, annule un coup qui devait vous tuer.',
+  effet: 'Annule un coup mortel, une fois par vague.',
   kickerPlein: 'SAUVEGARDE',
   nomPlein: "Rangée d'objets pleine",
   effetPlein: 'Soin de ' + Math.round(SAUVEGARDE_BOSS.plafond.soin * 100) + ' % des PV à la place.',
@@ -7012,48 +7107,48 @@ for (let id = 0; id < UTILITIES.list.length; id++) {
 // dégâts, Cadence → augmente la cadence, etc., adaptée ») : une phrase par NOM de stat (WEAPONS[w].statLabels), « {a} »
 // = le nom de l'arme. Le chiffre (« +3 dégâts ») est écrit à part par ui.js depuis le gain réel de la boutique.
 export const MARCHAND_PHRASES = {
-  'Dégâts': 'Chaque coup du {a} fait plus mal.',
-  'Cadence': 'Le {a} tire plus souvent.',
-  'Projectiles': 'Une balle de plus à chaque tir, sur des robots différents.',
-  'Portée': 'Le {a} repère et touche les robots de plus loin.',
-  'Perforation': "Chaque balle traverse un robot de plus avant de s'arrêter.",
-  'Vitesse': 'Les disques tournent plus vite autour de vous.',
-  'Disques': 'Un disque de plus en orbite.',
-  'Orbite': "Les disques tournent plus loin de vous.",
-  'Taille': 'Le {a} est plus gros : il touche plus de robots.',
-  'Plombs': 'Plus de plombs à chaque tir.',
-  'Recul': 'Les robots touchés sont repoussés plus loin.',
-  'Impulsions': 'Le {a} frappe plus souvent.',
-  'Arcs': "Un arc électrique de plus à chaque impulsion.",
-  'Rayon': "La zone du {a} s'élargit.",
-  'Ralentissement': 'Les robots touchés sont plus ralentis.',
-  'Rayons': 'Un rayon de plus à chaque tir.',
-  'Largeur': 'Le rayon est plus large : il touche plus de robots.',
-  'Roquettes': 'Une roquette de plus à chaque salve.',
-  'Explosion': "L'explosion couvre une zone plus grande.",
-  'Saut': 'La balle saute plus loin entre deux robots.',
-  'Rebonds': "La balle rebondit sur un robot de plus.",
-  'Tranchants': 'Une lame de plus à chaque coup.',
-  'Arc': 'La lame balaie un arc plus large.',
-  'Tourelles': 'Une tourelle de plus posée sur le terrain.',
-  'Durée': 'Le {a} reste actif plus longtemps.',
-  'Morsures': 'La nappe ronge les robots plus souvent.',
-  'Nappes': 'Une nappe de plus à chaque lancer.',
-  'Boomerangs': 'Un boomerang de plus à chaque lancer.',
-  'Mines': 'Une mine de plus posée à chaque fois.',
-  'Détection': 'Les mines repèrent les robots de plus loin.',
-  'Coupes': 'Une coupe de plus à chaque enchaînement.',
-  'Critique': 'Les coups critiques du {a} font plus mal.',
-  'Grenades': 'Une grenade de plus à chaque lancer.',
-  'Souffle': 'Le souffle repousse les robots plus fort.',
-  'Tics': 'Le nuage blesse les robots plus souvent.',
-  'Nuages': 'Un nuage de plus à chaque lancer.',
-  'Recharge': 'La frappe revient plus vite.',
-  'Échos': "Un écho de plus après chaque frappe.",
+  'Dégâts': 'Augmente les dégâts de chaque coup du {a}.',
+  'Cadence': 'Augmente la cadence de tir du {a}.',
+  'Projectiles': 'Ajoute une balle à chaque tir, sur des robots différents.',
+  'Portée': 'Allonge la portée : le {a} repère et touche de plus loin.',
+  'Perforation': "Fait traverser à chaque balle un robot de plus.",
+  'Vitesse': 'Accélère la rotation des disques.',
+  'Disques': 'Ajoute un disque en orbite.',
+  'Orbite': "Éloigne de l’agent l’orbite des disques.",
+  'Taille': 'Agrandit le {a} : il touche plus de robots.',
+  'Plombs': 'Ajoute des plombs à chaque tir.',
+  'Recul': 'Repousse plus loin les robots touchés.',
+  'Impulsions': 'Fait frapper le {a} plus souvent.',
+  'Arcs': "Ajoute un arc électrique à chaque impulsion.",
+  'Rayon': "Élargit la zone du {a}.",
+  'Ralentissement': 'Ralentit davantage les robots touchés.',
+  'Rayons': 'Ajoute un rayon à chaque tir.',
+  'Largeur': 'Élargit le rayon : il touche plus de robots.',
+  'Roquettes': 'Ajoute une roquette à chaque salve.',
+  'Explosion': "Agrandit la zone de l’explosion.",
+  'Saut': 'Allonge le saut de la balle entre deux robots.',
+  'Rebonds': "Ajoute un rebond : la balle touche un robot de plus.",
+  'Tranchants': 'Ajoute une lame à chaque coup.',
+  'Arc': 'Élargit l’arc balayé par la lame.',
+  'Tourelles': 'Ajoute une tourelle posée sur le terrain.',
+  'Durée': 'Prolonge la durée d’action du {a}.',
+  'Morsures': 'Accélère les morsures de la nappe sur les robots.',
+  'Nappes': 'Ajoute une nappe à chaque lancer.',
+  'Boomerangs': 'Ajoute un boomerang à chaque lancer.',
+  'Mines': 'Ajoute une mine posée à chaque fois.',
+  'Détection': 'Allonge la distance de détection des mines.',
+  'Coupes': 'Ajoute une coupe à chaque enchaînement.',
+  'Critique': 'Augmente les dégâts des coups critiques du {a}.',
+  'Grenades': 'Ajoute une grenade à chaque lancer.',
+  'Souffle': 'Renforce le souffle qui repousse les robots.',
+  'Tics': 'Accélère le rythme des dégâts du nuage.',
+  'Nuages': 'Ajoute un nuage à chaque lancer.',
+  'Recharge': 'Réduit le temps de recharge de la frappe.',
+  'Échos': "Ajoute un écho après chaque frappe.",
   'Distance': "La frappe tombe plus loin de vous.",
-  'Obus': 'Un obus de plus à chaque tir.',
-  'Ondes': 'Une onde de plus à chaque coup de marteau.',
-  surcharge: 'Tous les dégâts du {a} augmentent encore.',
+  'Obus': 'Ajoute un obus à chaque tir.',
+  'Ondes': 'Ajoute une onde à chaque coup de marteau.',
+  surcharge: 'Augmente encore tous les dégâts du {a}.',
   max: 'Amélioration au maximum.',
 };
 
@@ -7112,6 +7207,11 @@ export const HUD_BLOC = { actif: true, bossEnVie: 'BOSS EN VIE' };
 export const BOSS_IDENTITE = { categorie: 'BOSS', nom: 'OVERCLOCK' };
 /** Nom affiché du boss de rang r (« OVERCLOCK », puis « OVERCLOCK v2.0 »…). */
 export function bossNomRang(r) {
+  if (r === bossRank(PARTIE_C2.vagues) && BOSS_C2B.actif && BOSS_C2B.final.actif && BOSS_C2.actif && !BOSS_C2.final.provisoire) return nomBossFinal(); // § E6.C2b (lu à l'appel ; mêmes conditions que finalC2b) ; § E6.BOSS : le Marionnettiste
+  return bossNomVersion(r);
+}
+/** § E6.C2b : nom versionné seul (« OVERCLOCK v6.0 »), sans le boss final — table de la barre (ui.js, créée une fois). */
+export function bossNomVersion(r) {
   return r <= 1 ? BOSS_IDENTITE.nom : BOSS_IDENTITE.nom + ' v' + r + '.0';
 }
 //
@@ -7132,12 +7232,12 @@ export const COMBO_HUD = { hz: 10 };
 export const SUCCES_RECOMPENSE = {
   montantVisible: true,
   courtes: {
-    'evo:lance-prisme': 'Le rayon se divise en 3 rayons qui rebondissent entre robots.',
-    'evo:forteresse': 'Tourelle lourde à double canon, qui tire aussi des rafales d’obus.',
-    'evo:nuage-frag': 'Chaque grenade laisse une fumée qui explose en 8 éclats.',
-    'fusion:malware': 'Un robot infecté et en feu laisse un nuage toxique 3 s.',
-    'fusion:restauration': 'Quand la Sauvegarde vous sauve, un coffre gratuit en fin de vague.',
-    'fusion:essaim': 'À chaque impulsion du Condensateur, chaque drone tire une rafale.',
+    'evo:lance-prisme': 'Divise le rayon en 3 rayons qui rebondissent entre robots.',
+    'evo:forteresse': 'Pose une tourelle lourde à double canon, qui tire aussi des rafales d’obus.',
+    'evo:nuage-frag': 'Laisse après chaque grenade une fumée qui explose en 8 éclats.',
+    'fusion:malware': 'Laisse un nuage toxique 3 s quand un robot meurt infecté et en feu.',
+    'fusion:restauration': 'Ouvre un coffre gratuit en fin de vague quand la Sauvegarde sauve l’agent.',
+    'fusion:essaim': 'Fait tirer une rafale à chaque drone à chaque impulsion du Condensateur.',
     'skin:shinobi:ombre': 'Cornes, croix carmin et cape de l’ombre pour le Shinobi.',
   },
 };
@@ -7515,6 +7615,34 @@ export const VITRINE = {
     flaque: { x: 1770 / 2560, y: 1165 / 1440, largeur: 880 / 2560, hauteur: 110 / 1440, force: 0.42 },
   },
   poussiere: { nombre: 42, taille: 3.4, vitesse: 0.011, opacite: 1, ambiante: 0.15, vie: [6, 13], zone: [0.47, 0.93, 0.86] },
+  //#region e6:U1
+  // § E6.U1 (refonte, Femz 23/11 : « l'ancien décor 3D carte mère vu par la caméra actuelle des menus ») — le fond peint
+  // du titre, du Noyau et de la fiche est remplacé par le décor 3D de l'ancien écran titre (src/menu/decor-titre.js :
+  // decor-menu.js + post-menu.js, sans le héros du menu) vu par la caméra de la vitrine, l'agent posé sur le condensateur.
+  // actif : false = les fonds peints d'avant (fonds.titre, fonds.agents) · boss : les 3 boss géants derrière (⚑ Femz,
+  // non par défaut ; +3 modèles à charger) · braises : poussière et braises 3D de l'ancien titre · lacetTitreDeg /
+  // lacetFicheDeg : lacet (°) ajouté à la caméra de la vitrine autour des pieds — titre : 0 (sa rotation est déjà celle
+  // de l'ancien titre, repère du plan compris) ; fiche (caméra tournée vers −Z de la vitrine) : 47 = le lacet de la
+  // caméra du titre (MENU.orientationDeg 35 + azimut 12), même fond que le titre. noyau : décor rendu derrière le
+  // Noyau — false : sa planche système est opaque (ui-pile.css, .sr-hub), le décor n'y serait jamais vu (mesuré : Noyau
+  // identique au pixel avec et sans) ; true s'il devient transparent.
+  // Adresse : ?decor3d=0 → fonds peints (comparaison) ; ?decor3dBoss=0 → sans les boss (comparaison).
+  // boss : les 3 géants derrière le menu (src/menu/boss-menu.js, MENU.boss) — ACTIVÉS par défaut depuis le choix de Femz du
+  // 30/11 (variante V1, docs/refonte/propositions/u1-boss-V1-*.png ; § E6.U5).
+  decor3d: {
+    actif: !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('decor3d') === '0'),
+    boss: !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('decor3dBoss') === '0'),
+    braises: true,
+    noyau: false,
+    lacetTitreDeg: 0,
+    lacetFicheDeg: 47,
+    // hauteur des pieds = médiane du dessus du condensateur sur la couronne rMin … rMax (m) autour de leur axe, rayons ×
+    // directions échantillons (le bossage central de 2,4 cm, r < 0,15 m, et les nervures n'y comptent pas)
+    appui: { rMin: 0.2, rMax: 1.0, rayons: 9, directions: 72 },
+    // axe des pieds avancé vers la caméra du titre (m) : hors du bossage central (r < 0,3 m) pour tous les agents
+    decalageVersCamera: 0.55,
+  },
+  //#endregion
   //#region e5:AQ-crt-vitrine
   // § E5.AQ — Femz, 23/11 : « il faut un look pixel CRT (propose en plusieurs) » pour l'agent 3D de l'écran titre, du
   // Noyau et de la fiche. PROPOSITIONS, aucune imposée : actif = numéro de la variante (0 = rendu net d'avant) ;
@@ -8022,6 +8150,7 @@ export function isPauseWave(n) {
 }
 /** § E5.V : un terminal se pose au début de la vague n (vagues 2, 7, 12…). */
 export function isTerminalWave(n) {
+  if (UI_U7.actif && !UI_U7.rythme.terminal) return false; // § E6.U7 : terminal retiré (rythme B, Femz 30/11)
   return n % PALIERS_VAGUES.taille === PALIERS_VAGUES.terminalDecalage;
 }
 // Femz, 17/11 : « garde les xp et gemme au sol entre les vagues » — au décryptage, le butin au sol reste AU SOL (ni perdu,
@@ -8064,7 +8193,7 @@ export const DANGERS_GUIDE = {
     fondu: 0.12, // s — transition
     marge: 0.6, // m autour du corps du boss (rayon, hauteur) dans la boîte écran
     relire: 30, // images entre deux relectures des rectangles du HUD (layout : jamais à chaque image)
-    blocs: ['.sr-boss', '.sr-bloc-vague', '.sr-hud-top > .sr-clock', '.sr-hud-top > .sr-chip-vague', '.sr-bloc-etat', '.sr-palier'],
+    blocs: ['.sr-boss', '.sr-bloc-vague', '.sr-hud-top > .sr-clock', '.sr-hud-top > .sr-chip-vague', '.sr-bloc-etat', '.sr-palier', '.sr-v7-onglet'], // § E6.HUD7 : l'onglet du haut
   },
   // B12 — un tireur ne vise et ne tire que si son pied est dans le champ VISIBLE (zoom compris), à marge m du bord
   tireur: { marge: 0.4 },
@@ -8098,7 +8227,7 @@ const PILES_L = {
 };
 const DETAILS_L = {
   overclock: 'Toutes vos armes tirent plus vite. En échange, vos PV max baissent un peu à chaque exemplaire.',
-  drone: 'Un drone allié vous suit et tire tout seul sur les robots, comme un blaster. D’autres drones vous rejoignent à ×5 et à ×10 exemplaires.',
+  drone: 'Ajoute un drone allié qui suit l’agent et tire tout seul sur les robots, comme un blaster. D’autres drones arrivent à ×5 et à ×10 exemplaires.',
 };
 for (const I of ITEMS) {
   if (PILES_L[I.key]) I.pile = PILES_L[I.key];
@@ -8193,8 +8322,8 @@ UTILITIES.list[UTIL.MAGNET].name = 'ASPIRATEUR'; // 'AIMANT' (bonus au sol)
 UTILITIES.list[UTIL.IEM].name = 'ONDE DE CHOC'; // 'I.E.M'
 RECAP.types[RECAP_T.UTIL0 + UTIL.MAGNET].nom = 'Aspirateur'; // 'Aimant' (récap des ramassages du HUD)
 RECAP.types[RECAP_T.UTIL0 + UTIL.IEM].nom = 'Onde de choc'; // 'I.E.M'
-RARITIES[RARITY.NOYAU].name = 'Doré'; // 'Noyau' (rareté 5/6, la dorée) — « Doré · rareté 5/6 »
-CARRIER_RARITY.labels[RARITY.NOYAU] = 'CACHE DORÉE'; // 'CACHE NOYAU' (bannière de l'élite porteuse)
+// § E6.U6 (Femz, 29/11) : la rareté 5/6 s'appelle désormais « Légendaire » (elle s'appelait « Doré » ici) — nom posé
+// dans RARITIES et CARRIER_RARITY.labels directement ; « Noyau » reste le nom du hub (menu principal).
 
 // ----- C6 : Cadenceur au niveau de Puissance -----
 BONUS_O('fireRate').value = 0.1; // 0.08 : Puissance (+10 % de dégâts) l'emportait toujours (rapport C, C6)
@@ -8216,7 +8345,7 @@ const PILES_O = {
   shrapnel: '4 éclats de 8 dégâts\n+2 dégâts par exemplaire', // '4 éclats de 8 dégâts, +2 par exemplaire'
 };
 for (const I of ITEMS) if (PILES_O[I.key]) I.pile = PILES_O[I.key];
-UTILITIES.list[UTIL.TURBO].desc = 'Pendant 10 s :\n+30 % de vitesse\n+50 % de dégâts'; // 'Pendant 10 s : +30 % de vitesse et +50 % de dégâts.'
+UTILITIES.list[UTIL.TURBO].desc = 'Renforce l’agent pendant 10 s :\n+30 % de vitesse\n+50 % de dégâts'; // 'Pendant 10 s : +30 % de vitesse et +50 % de dégâts.'
 UTILITIES.list[UTIL.TURBO].detail = UTILITIES.list[UTIL.TURBO].desc + '\n' + UTILITIES.list[UTIL.TURBO].detail.slice(UTILITIES.list[UTIL.TURBO].detail.indexOf('Bonus à ramasser'));
 /** Carte « NOUVELLE ARME » du coffre : les chiffres du niveau 1, un par ligne (weaponLine les joignait par « , »). */
 export function weaponLignes(w) {
@@ -8231,7 +8360,7 @@ export const SYNERGIES = {
     fireRate: { objets: ['tesla', 'burn'], fin: ' (chances par coup)' }, // plus de coups, plus de chances ; § E5.AL : sans le Cryogel, retiré
     dashCd: { objets: ['dashcore'] }, // Moteur cinétique : chaque dash blesse
   },
-  soin: 'Soigne aussi {n} PV', // Blindage renforcé (B.heal), sur sa ligne
+  soin: 'Soigne aussi {n} PV', // Liquide de refroidissement (B.heal), sur sa ligne
   conversion: 'Conversion : +{p} % de dégâts', // Plaques ablatives, agent au passif resistToDamage (Bastion)
 };
 /** SYNERGIE_O[agent][b] : la ligne « Utile avec : … » de la carte b pour cet agent ('' sinon). Construite au chargement. */
@@ -8250,12 +8379,13 @@ export const SYNERGIE_O = AGENTS.map((A) =>
  * le soin du Blindage, la synergie, et pour un passif Conversion le gain RÉEL de Plaques ablatives (résistance ×
  * dégâts reçus actuels × 8 %, arrondi). Chaîne vide ou « \nligne\nligne ».
  */
-export function lignesCarteO(b, agent, damageTakenMul) {
+export function lignesCarteO(b, agent, damageTakenMul, facteur) {
   const B = PROGRESSION.bonuses[b];
   let t = B.heal > 0 ? '\n' + SYNERGIES.soin.replace('{n}', String(B.heal)) : '';
   const A = AGENTS[agent];
   if (B.key === 'armor' && A && A.passive.resistToDamage > 0) {
-    const p = Math.round(100 * A.passive.resistToDamage * damageTakenMul * (1 - B.value));
+    // § E6.C5 : facteur = ce que la prochaine carte applique à damageTakenMul (rapport de G4) ; absent : B.value (avant C5)
+    const p = Math.round(100 * A.passive.resistToDamage * damageTakenMul * (1 - (facteur !== undefined ? facteur : B.value)));
     if (p > 0) t += '\n' + SYNERGIES.conversion.replace('{p}', String(p));
   }
   const s = SYNERGIE_O[agent] ? SYNERGIE_O[agent][b] : '';
@@ -8418,7 +8548,7 @@ export const COMBAT_GUIDE = {
   // Point 8 — rôdeur v2 : le trait (et le bond) gardent le cap pris au début de l'accroupi (§ E5.M : il suivait le joueur)
   rodeur: { figer: true },
   // Point 9 — boss sous le HUD : les blocs du chrono gardent cette opacité (le bloc du boss reste à DANGERS_GUIDE.hud.opacite)
-  hud: { opaciteChrono: 0.8, blocsChrono: ['.sr-bloc-vague', '.sr-hud-top > .sr-clock', '.sr-hud-top > .sr-chip-vague', '.sr-bloc-etat', '.sr-palier'] },
+  hud: { opaciteChrono: 0.8, blocsChrono: ['.sr-bloc-vague', '.sr-hud-top > .sr-clock', '.sr-hud-top > .sr-chip-vague', '.sr-bloc-etat', '.sr-palier', '.sr-v7-onglet'] }, // § E6.HUD7 : onglet
   // B5 — rayon de DÉGÂTS du héros (P.rayonDegats) : tirs, explosions, zones, attaques du boss, foreuse, scanner. Le
   // dessin mesuré le 21/11 (silhouette noire, 45 px/m) : Éclaireur 0,55 m de corps de face (0,93 m bras compris),
   // Bastion 0,44 m et Shinobi 0,58 m de profil. PLAYER.radius (0,5) garde décors, déplacement, poussée et coup au contact.
@@ -8556,8 +8686,18 @@ export const CAUSE = Object.freeze({
   OBUS_ELITE: 28, // élite Instable, à sa mort (HAZ.STRIKE)
   FRAPPE_ORBITALE: 29, // événement (HAZ.ORBITAL)
   CAPSULE: 30, // événement ravitaillement : la capsule tombe
+  // § E6.C2b : attaques neuves du boss de rang 5 (fissure) et du boss final (piliers, laser qui suit, sol qui se dérobe)
+  BOSS_FISSURE: 31,
+  BOSS_PILIER: 32,
+  BOSS_LASER: 33,
+  BOSS_SOL: 34,
+  // § E6.BOSS : attaques du Marionnettiste (boss final neuf)
+  BOSS_BRAS: 35, // bras qui frappent le sol en éventail
+  BOSS_FIL: 36, // fil qui balaie
+  BOSS_PANTIN: 37, // pantin lancé, pantin tiré vers lui
+  BOSS_MAIN: 38, // main qui attrape
 });
-export const CAUSE_COUNT = 31;
+export const CAUSE_COUNT = 39;
 // Groupes du « le plus de dégâts » : les types de robot (ENEMY.*, 0 à 10), puis élites, événements, autres
 export const CAUSE_GROUPE_ELITES = ENEMY_COUNT;
 export const CAUSE_GROUPE_EVENEMENTS = ENEMY_COUNT + 1;
@@ -8609,6 +8749,14 @@ export const RETOURS_GUIDE = {
   C[CAUSE.OBUS_ELITE] = [CAUSE_GROUPE_ELITES, nomEliteQ('instable'), 'obus'];
   C[CAUSE.FRAPPE_ORBITALE] = [CAUSE_GROUPE_EVENEMENTS, nomEvenementQ('frappe'), ''];
   C[CAUSE.CAPSULE] = [CAUSE_GROUPE_EVENEMENTS, 'Capsule de ravitaillement', 'chute'];
+  C[CAUSE.BOSS_FISSURE] = [ENEMY.BOSS, nomRobotQ(ENEMY.BOSS), 'fissure']; // § E6.C2b
+  C[CAUSE.BOSS_PILIER] = [ENEMY.BOSS, nomRobotQ(ENEMY.BOSS), 'pilier'];
+  C[CAUSE.BOSS_LASER] = [ENEMY.BOSS, nomRobotQ(ENEMY.BOSS), 'laser qui suit'];
+  C[CAUSE.BOSS_SOL] = [ENEMY.BOSS, nomRobotQ(ENEMY.BOSS), 'sol effondré'];
+  C[CAUSE.BOSS_BRAS] = [ENEMY.BOSS, nomRobotQ(ENEMY.BOSS), 'bras qui frappent']; // § E6.BOSS
+  C[CAUSE.BOSS_FIL] = [ENEMY.BOSS, nomRobotQ(ENEMY.BOSS), 'fil qui balaie'];
+  C[CAUSE.BOSS_PANTIN] = [ENEMY.BOSS, nomRobotQ(ENEMY.BOSS), 'pantin'];
+  C[CAUSE.BOSS_MAIN] = [ENEMY.BOSS, nomRobotQ(ENEMY.BOSS), 'main qui attrape'];
   const G = RETOURS_GUIDE.groupes;
   for (let t = 0; t < ENEMY_COUNT; t++) G[t] = t === ENEMY.BOSS ? nomRobotQ(t) : nomRobotQ(t) + 's'; // « Tireurs »
   G[CAUSE_GROUPE_ELITES] = 'Élites';
@@ -8794,8 +8942,9 @@ export function bossFragments(n) {
   return BOSS.loot.fragments + BOSS.loot.fragmentsPerTier * (bossRank(n) - 1);
 }
 
-/** XP requise pour passer du niveau `level` au suivant : round(100 × level^1,5). */
+/** XP requise pour passer du niveau `level` au suivant : round(100 × level^1,5) ; § E6.C3 : premier + pas × (level − 1). */
 export function xpForLevel(level) {
+  if (CARTES_C3.actif) return xpNiveauC3(level); // région e6:C3 (fin du fichier : lue à l'appel, jamais à l'évaluation)
   return Math.round(PROGRESSION.xpBase * Math.pow(level, PROGRESSION.xpExponent));
 }
 
@@ -9197,7 +9346,7 @@ export const AOE = {
 // Overclock : 5 exemplaires au plus (au plus +30 % de cadence, −15 PV max). Il n'est plus proposé au plafond.
 ITEMS[ITEM.OVERCLOCK].maxStacks = 5;
 ITEMS[ITEM.OVERCLOCK].pile = '−3 PV max par exemplaire (jamais sous 40 PV max)\n5 exemplaires au plus\nSans effet sur les armes de zone (roquettes, grenades…)';
-ITEMS[ITEM.OVERCLOCK].detail = 'Vos armes tirent plus vite, sauf les armes de zone (roquettes, mines, grenades, grosse tourelle, champ EMP, nappe corrosive, fumigènes, marteau à ondes). En échange, vos PV max baissent un peu à chaque exemplaire. 5 exemplaires au plus.';
+ITEMS[ITEM.OVERCLOCK].detail = 'Accélère les tirs des armes, sauf les armes de zone (roquettes, mines, grenades, grosse tourelle, champ EMP, nappe corrosive, fumigènes, marteau à ondes). En échange, réduit un peu les PV max à chaque exemplaire. 5 exemplaires au plus.';
 /** Exemplaires au plus de l'objet id (65535 : sans limite). Pure. */
 export function itemMaxStacks(id) {
   const m = ITEMS[id] && ITEMS[id].maxStacks;
@@ -9316,12 +9465,12 @@ INPUT.actions[ACTION.STRIKE] = [];
 TOUCHES.lignes = TOUCHES.lignes.filter((L) => L.id !== 'frappe');
 {
   const F = WEAPONS.find((W) => W.id === WEAPON.FLASH);
-  F.desc = 'Une ombre de vous fonce seule et tranche les robots alignés.';
-  F.detail = "Toute seule, dès qu'elle est prête : une ombre de votre agent fonce sur la ligne où il y a le plus de robots et les tranche. Vous ne bougez pas.";
+  F.desc = 'Envoie une ombre de l’agent trancher seule les robots alignés.';
+  F.detail = "Envoie, dès qu’elle est prête, une ombre de l’agent sur la ligne où il y a le plus de robots : elle les tranche toute seule. L’agent ne bouge pas.";
   F.descModele = null; // plus de « Touche {touche} » (input.majTexteFrappe retiré)
   F.detailModele = null;
 }
-MARCHAND_PHRASES['Distance'] = "L'ombre file plus loin.";
+MARCHAND_PHRASES['Distance'] = "Allonge la course de l’ombre.";
 //#endregion e5:AM-frappe-ombre
 
 //#region e5:AK-mort-claire
@@ -9368,7 +9517,7 @@ export const MORT_CLAIRE = {
   S[CAUSE.FOREUSE] = [ENEMY.FOREUSE, 0];
   S[CAUSE.SCANNER_CHUTE] = [ENEMY.SCANNER, 0];
   S[CAUSE.SCANNER_LASER] = [ENEMY.SCANNER, 0];
-  for (const c of [CAUSE.BOSS_FRAPPE, CAUSE.BOSS_RUEE, CAUSE.BOSS_OBUS, CAUSE.BOSS_BALAYAGE]) S[c] = [ENEMY.BOSS, 0];
+  for (const c of [CAUSE.BOSS_FRAPPE, CAUSE.BOSS_RUEE, CAUSE.BOSS_OBUS, CAUSE.BOSS_BALAYAGE, CAUSE.BOSS_FISSURE, CAUSE.BOSS_PILIER, CAUSE.BOSS_LASER]) S[c] = [ENEMY.BOSS, 0]; // § E6.C2b : + fissure, pilier, laser (le sol effondré : l'endroit)
   S[CAUSE.TRAINEE_ELITE] = [-1, ELITE_MOD.SURCHARGE];
   // EXPLOSION, FLAQUE, MINE, OBUS_ELITE, FRAPPE_ORBITALE, CAPSULE : la source n'existe plus ou c'est le sol → l'endroit
 
@@ -9406,6 +9555,16 @@ export const MORT_CLAIRE = {
   K[CAUSE.OBUS_ELITE] = 'Une ' + elite('instable') + ' lâche ' + ins.shells + ' obus autour d’elle quand elle meurt : après l’avoir détruite, sortez des cercles rouges.';
   K[CAUSE.FRAPPE_ORBITALE] = 'Frappe orbitale : des tirs tombent du ciel sur les cercles rouges, sortez-en avant l’impact.';
   K[CAUSE.CAPSULE] = 'La capsule de ravitaillement vous est tombée dessus : quand sa marque apparaît au sol, attendez qu’elle soit posée.';
+  // § E6.C2b : attaques neuves du boss de rang 5 et du boss final
+  K[CAUSE.BOSS_FISSURE] = boss + ' a ouvert une fissure vers vous : une ligne de cercles rouges avance, écartez-vous de son axe.';
+  K[CAUSE.BOSS_PILIER] = 'Un pilier est tombé là où vous étiez : chaque cercle rouge suit votre position, ne vous arrêtez pas.';
+  K[CAUSE.BOSS_LASER] = 'Le laser du boss vous suit lentement : tournez autour de lui sans vous arrêter, ou dashez à travers ({dash}).';
+  K[CAUSE.BOSS_SOL] = 'Le sol s’est effondré sous vous : quittez les grands cercles rouges avant qu’ils s’ouvrent, et n’y revenez pas.';
+  // § E6.BOSS : attaques du Marionnettiste
+  K[CAUSE.BOSS_BRAS] = 'Ses bras ont frappé le sol en éventail : quand trois cercles rouges s’alignent vers vous, sortez sur le côté.';
+  K[CAUSE.BOSS_FIL] = 'Un fil tendu a balayé le sol : quand l’arc rouge s’allume, éloignez-vous de lui ou dashez à travers ({dash}).';
+  K[CAUSE.BOSS_PANTIN] = 'Un pantin vous est tombé dessus : quittez le cercle rouge où il va atterrir, et les lignes où il est tiré.';
+  K[CAUSE.BOSS_MAIN] = 'Une main vous a attrapé : chaque cercle rouge suit votre position, ne vous arrêtez pas.';
 }
 //#endregion e5:AK-mort-claire
 
@@ -9471,7 +9630,7 @@ COMBOS.list[COMBO.BLADE].fente = [0.15, 0.15, 0.15, 0.15, 0.15]; // m — [0.35,
 COMBOS.list[COMBO.KATANA].fente = [0.15, 0.15, 0]; // m — [0.5, 0.5, 0] ; le dégainé garde sa traversée (iaido.dist)
 
 // ----- H1 (« oui ») : Puissance = +10 % de dégâts des armes ET des objets (items.js : strike) -----
-BONUS_O('damage').effet = 'Vos armes et vos objets font plus de dégâts.'; // 'Toutes vos armes font plus de dégâts.'
+BONUS_O('damage').effet = 'Augmente les dégâts des armes et des objets.'; // 'Toutes vos armes font plus de dégâts.'
 SYNERGIES.cartes.damage = { objets: ['burn', 'virus', 'shrapnel'] }; // « Utile avec : Surchauffe, Virus, Éclats »
 // SYNERGIE_O et SYNERGIE_OBJET sont construits au chargement de la région e5:O-noms-guide / § E5.X7 : la ligne de cette
 // carte et la synergie inverse des trois objets sont recalculées ici, avec les mêmes règles.
@@ -9544,3 +9703,2708 @@ export const JOURNAL = {
   },
 };
 //#endregion e5:X10-journal
+
+//#region e6:C1
+// =====================================================================================================
+// REFONTE, CHANTIER C1 (ARCHITECTURE.md § E6.C1 ; docs/refonte-vs.md G7, G8, G9 ; décision de Femz du 23/11 : « boss
+// de la vague 5 adouci, boss d'introduction »). Le premier mur (fiche § 2, ligne 7) : à 0.5.19, le débutant-robot
+// passait le boss v5 0 fois sur 20 et 15 morts sur 20 tombaient pendant un boss (docs/refonte/mesures/base-013338e.md).
+// Trois leviers, tous ici ; boss.js et waves.js n'ont aucun chiffre en dur.
+// =====================================================================================================
+//
+// 1. Boss d'introduction (G9) : le boss de RANG 1 d'une VRAIE vague de boss (vague 5) ne garde que la frappe au sol et
+// la ruée, annoncées plus longtemps ; ni obus ni invocation, dans aucune phase (sa phase 2 reste : plus vif, plus
+// rapide). Les rangs 2 et suivants gardent tout. Comme la prise en main (§ E4.T.3), un boss appelé hors vague de boss
+// (debug, tests : __game.spawnBoss à la vague 1) reste le boss complet du cahier.
+export const BOSS_INTRO = {
+  actif: true, // false = le boss de la vague 5 a de nouveau ses 4 attaques et ses annonces de 1,0-1,1 s
+  rangs: 1, // rangs concernés : 1 à `rangs` (vagues 5 à 5 × rangs)
+  attaques: ['slam', 'charge'], // clés de BOSS.attacks gardées ; les autres ne partent jamais
+  annonce: 1.4, // s — durée du cercle (frappe) et du couloir (ruée) au sol (BOSS.attacks : 1,1 et 1,0). La ruée vise
+  //               pendant annonce − charge.lockSeconds (0,8 s) puis se verrouille 0,6 s, comme avant.
+  // × les dégâts de ses coups (frappe, ruée, contact), en plus de la prise en main (× 0,55 à la vague 5) : frappe
+  // 24,4 → 8,1 PV, ruée 22,8 → 7,5 PV. AJOUT À G9, mesuré (§ E6.C1) : un joueur qui n'esquive pas (débutant-robot)
+  // mourait en 15 s (médiane) quels que soient les PV du boss ; à 700 PV il ne passait que 3 fois sur 20, et il faut
+  // descendre à 400 PV (boss tué en 10 s, hors de la cible de durée) pour 12 sur 20 sans toucher aux dégâts. ⚑ Femz.
+  degats: 0.33,
+};
+/** Le boss arrivé à la vague n est-il un boss d'introduction (§ E6.C1) ? Pure. */
+export function bossIntro(n) {
+  const B = BOSS_INTRO;
+  return B.actif && isBossWave(n) && bossRank(n) <= B.rangs;
+}
+//
+// 2. PV du boss d'introduction. Cible G9 : 25-35 s de combat (pose → mort) pour le build médian du joueur-robot. Base
+// 0.5.19 : 3 000 PV (§ E5.A.2, décision du 17/11, remplacée par celle du 23/11) → 1:35 (débutant) et 1:57 (« bon »)
+// en série invincible, avec une escorte complète et des invocations. Règle retenue : un nombre FIXE de PV pour le
+// boss de rang 1, car il arrive toujours à la même vague. La règle « PV = base × niveau du joueur » (G9) reste pour
+// plus tard (C3 à C7 feront monter la puissance du joueur ; voir ARCHITECTURE.md § E6.C1, « Suites »).
+// Mesuré (27/11, 20 graines, série invincible) : 1 000 PV → boss tué en 0:24 (débutant) et 0:30 (« bon »).
+// Détail et balayage : ARCHITECTURE.md § E6.C1 et docs/refonte/mesures/c1-avant-apres.md.
+BOSS_PRISE_EN_MAIN.pvBossRang1 = 1000;
+//
+// 3. Vague de boss presque vide (G8, 5e vague du palier : × 0,3). La part de l'escorte (WAVES.boss.escortFraction,
+// lue par waveRobotCount) multiplie l'effectif nominal de la vague, donc AUSSI son minimum en vie (waveMinAlive),
+// l'intervalle entre deux grappes et le butin du complément. Vague 5 : minimum en vie 20 → 6 (boss compris), effectif
+// nominal 80 → 24. Le reste de la respiration de G8 (× 1,2, × 1,4, déferlante × 1,6 après le boss) n'est PAS dans C1.
+WAVES.boss.escortFraction = 0.3;
+//
+// 4. Calendrier (G7) : le tireur arrive à la vague 3 (était 4), le kamikaze à la vague 4 (était 5). Changés en place
+// (ENEMIES.types[].unlockWave, lus par la composition, les vagues spéciales et les porteuses de waves.js) : les vagues 3
+// et 4 deviennent des vagues de déblocage (jamais spéciales), et une porteuse de la vague 3 peut être un tireur.
+ENEMIES.types[ENEMY.TIREUR].unlockWave = 3;
+ENEMIES.types[ENEMY.KAMIKAZE].unlockWave = 4;
+//
+// Fiche du boss dans la Collection (texte d'un joueur qui découvre le jeu) : dit ce que fait le premier.
+ENEMIES.types[ENEMY.BOSS].desc =
+  'Arrive toutes les 5 vagues. Le premier frappe le sol et fonce sur l’agent : il faut sortir de la zone rouge avant le coup. Les suivants ont d’autres attaques. Le chrono s’arrête à zéro tant qu’il est en vie : la vague ne finit qu’à sa mort.';
+//#endregion e6:C1
+
+//#region e6:U3
+// =====================================================================================================
+// REFONTE, CHANTIER U3 (ARCHITECTURE.md § E6.U3 ; docs/refonte-vs.md § 6 U3) : descriptif de l'agent — l'arme, le passif
+// et le dash en une phrase chacun, au plus un chiffre par ligne. Le volet au survol des cartes est RETIRÉ par § E6.U5 :
+// ces phrases sont celles de la carte d'infos de la page Agents (étiquettes « Passif · », « Dash · » + nom). ⚑ Textes à
+// valider par Femz ; vérifiés contre le code (chiffres relus dans AGENTS[].passive et DASH_AGENTS,
+// tests/e6-U5-agents.test.mjs) — les changer ici suffit, rien dans le code.
+// =====================================================================================================
+AGENT_SCREEN.textes.passif = 'Passif · '; // étiquettes de la carte d'infos, suivies du nom (Determination, vert)
+AGENT_SCREEN.textes.dash = 'Dash · ';
+// signatureCourt : la phrase de l'arme de départ dans la carte d'infos (WEAPONS[].desc reste celle des cartes de niveau)
+// passive.court : la phrase du passif dans la carte d'infos (passive.desc reste celle de la pause)
+// dash : nom et phrase du dash propre à l'agent (src/dash-agents.js, réglages DASH_AGENTS)
+AGENTS[AGENT.ECLAIREUR].signatureCourt = 'Tire tout seul sur le robot le plus proche.';
+AGENTS[AGENT.ECLAIREUR].passive.court = 'Réduit la recharge du dash à chaque critique (−0,15 s chacun).'; // critDashCut
+AGENTS[AGENT.ECLAIREUR].dash = { nom: 'Glissade', desc: 'Laisse une traînée qui ralentit les robots.' }; // DASH_AGENTS.glissade
+AGENTS[AGENT.BASTION].signatureCourt = 'Pose des tourelles qui tirent seules et repoussent les robots.';
+AGENTS[AGENT.BASTION].passive.court = 'Convertit chaque % de dégâts évités en +1 % de dégâts.'; // resistToDamage
+AGENTS[AGENT.BASTION].dash = { nom: 'Bond sismique', desc: 'Retombe avec une onde qui repousse les robots.' }; // DASH_AGENTS.bond
+AGENTS[AGENT.SHINOBI].signatureCourt = "Balaie un arc devant l’agent et touche tous les robots qu’il atteint.";
+AGENTS[AGENT.SHINOBI].passive.court = 'Augmente la chance de critique de près (+25 % de chance).'; // critNear
+AGENTS[AGENT.SHINOBI].dash = { nom: "Pas de l'ombre", desc: 'Se téléporte et laisse un leurre qui attire les robots 1 s.' }; // DASH_AGENTS.ombre.leurreS
+//#endregion e6:U3
+
+//#region e6:U4
+// =====================================================================================================================
+// REFONTE, CHANTIER U4 (ARCHITECTURE.md § E6.U4) : l'étirement de la carte cliquée jusqu'à la fiche (variantes
+// « transform » et « clip », AGENT_SCREEN.etirement). RETIRÉ par § E6.U5 (29/11/2026) : l'écran Agents est une seule page,
+// il n'y a plus de grille ni de fiche entre lesquelles s'étirer. Région gardée vide (repère de l'historique, liste de
+// tests/equilibrage.mjs) ; le ⚑ « clip ou transform » est sans objet.
+// =====================================================================================================================
+//#endregion e6:U4
+
+//#region e6:C3
+// =====================================================================================================================
+// REFONTE, CHANTIER C3 (ARCHITECTURE.md § E6.C3 ; docs/refonte-vs.md G2 ; décisions de Femz du 23/11 : « armes dans les
+// cartes », « courbe d'XP plus douce », « cartes de niveau GARDÉES en partie »). Avant C3 (0.5.19) : ≈ 1,4 carte par
+// minute, XP = round(100 × n^1,5), une carte = un bonus ou un objet À RARETÉ (CHOICES.itemShare), jamais d'arme : les
+// armes ne venaient que des coffres. Tous les chiffres de C3 sont ici ; progression.js et ui.js n'en ont aucun en dur.
+// =====================================================================================================================
+export const CARTES_C3 = {
+  actif: true, // false = courbe et composition de 0.5.19 (mesures avant / après, tests des anciens chantiers)
+  // 1. Courbe (G2) : XP pour passer du niveau n au suivant = premier + pas × (n − 1) (lue par xpForLevel). G2 propose
+  // pas = 25 (40, 65, 90…), « borne basse » calculée sur l'XP nominale. MESURÉ (27/11, joueur-robot, série de rythme,
+  // vagues 1 à 10) : pas 25 → 4,4 et 4,5 cartes / min (débutant, « bon »), niveau 35-37 à la fin de la vague 10 ; pas 50
+  // → 2,9 et 2,9 cartes / min, niveau 25-27 (G2 : 29) — le critère de C3 (≈ 3 / min). Retenu : 50 (fiche § 9 : « le
+  // joueur-robot règle » les points de départ). ⚑ Femz ; C7 (horde) changera l'XP gagnée : à remesurer avec lui.
+  // Option VS (G2, « petit palier aux niveaux 20 et 40, compensé par +100 % d'XP pendant ce niveau ») : ⚑ Femz, ÉTEINTE.
+  // Allumée : l'écart de ces niveaux est × ecartMul et l'XP des gemmes × xpMul tant que le joueur y est (× 3 et × 2 :
+  // ce niveau dure 1,5 fois un niveau normal, la barre avance au double).
+  xp: { premier: 40, pas: 50, palier: { actif: false, niveaux: [20, 40], ecartMul: 3, xpMul: 2 } },
+  // 2. Cartes : 3, une 4e avec la Chance — probabilité 1 − 1 / (1 + mods.luck) (Chance de VS = 1 + mods.luck : Puce de
+  // chance à 1 exemplaire, +10 % → 9 % ; la Chance de la boutique, G14, s'y ajoutera).
+  cartes: 3,
+  quatrieme: true,
+  // 3. Composition (G2, comme VS) : carte k (k < possede.length) = monter une arme ou un passif POSSÉDÉ avec la
+  // probabilité possede[k], sinon tirage dans tout ce qui est proposable ; carte suivante = NOUVEAUTÉ (arme de l'arsenal
+  // de l'agent tant qu'un emplacement est libre, sinon passif nouveau) ; 4e carte = tirage dans tout.
+  // « Passif » d'ici C5 = un des 10 bonus OU un objet (C5 les fondra en un seul système à emplacements).
+  possede: [0.5, 0.3],
+  catalyseurMul: 2, // poids × 2 de l'objet (ou de l'arme partenaire) qui fait évoluer une arme tenue
+  // Poids de fréquence d'un objet selon son rang minimal (ITEMS[].tier 0 à 3) : la « rareté » de VS est un poids de
+  // tirage, PAS une couleur — les cartes n'affichent aucune rareté (G2). Avant C3, un objet de rang 3 ne sortait que sur
+  // une carte tirée « Chiffré » (2 % des cartes aux vagues 1 à 4). ⚑ Femz : valeurs de départ, à régler en C7.
+  poidsRang: [1, 0.75, 0.5, 0.25],
+  // Monter une arme possédée = +1 de ses 8 niveaux écrits (C4 : ARMES_C4, région e6:C4 ; § E6.C4).
+  // 4. Garanties (G2) : au niveau 2 et au niveau 4, et à chaque carte tant que le joueur tient moins d'armes que le
+  // calendrier ([vague, armes tenues attendues dès cette vague]), cartesArme cartes sont des armes NOUVELLES (si
+  // l'arsenal en a encore) : la nouveauté ET la carte qui la précède. On ne force jamais à la prendre.
+  garantie: { niveaux: [2, 4], calendrier: [[2, 3], [4, 4], [8, 6]], cartesArme: 2 },
+  // 5. Relancer, Passer, Bannir, Verrouiller (G2, G14, G18) : 0 au départ, rien de débloqué (succès : C12, boutique :
+  // C11, qui écriront ces compteurs et debloques). Compteurs PROPRES aux cartes de niveau : ceux des coffres
+  // (CHOICES.rerolls…) ne changent pas (C6). Passer rend passerXp × l'XP du niveau en cours (plus de fragments).
+  // Verrouiller : la carte gardée revient, à sa place, au tirage suivant (puis le verrou s'éteint).
+  outils: {
+    relancer: 0,
+    passer: 0,
+    bannir: 0,
+    verrouiller: 0,
+    passerXp: 0.5,
+    debloques: { relancer: false, passer: false, bannir: false, verrouiller: false }, // bouton affiché si débloqué
+  },
+  // 6. Textes de la carte (un chiffre par ligne ; compris dès la 1re partie)
+  textes: {
+    nouveau: 'Nouveau !',
+    niveau: 'Niveau {a} → {b}',
+    arme: 'ARME',
+    objet: 'OBJET',
+    bonus: 'BONUS',
+    evo: 'Fait évoluer avec : {p}', // bulle de l'icône du partenaire d'évolution (recette découverte)
+    verrouiller: 'Verrouiller',
+  },
+};
+// Touche 4 : 4e carte (la touche servait déjà au 4e onglet du Noyau, même action)
+TOUCHES.lignes.find((l) => l.id === 'choix4').label = 'Choix 4 / onglet 4';
+/** XP du niveau n pour C3 (option du palier comprise). Pure. */
+export function xpNiveauC3(n) {
+  const X = CARTES_C3.xp;
+  const R = XP_R1.actif ? XP_R1 : X; // § E6.R1 : courbe de R1 (lue à chaque appel)
+  const e = R.premier + R.pas * (n - 1);
+  return X.palier.actif && X.palier.niveaux.indexOf(n) >= 0 ? Math.round(e * X.palier.ecartMul) : e;
+}
+/** Garanties en vigueur : celles de R1 (ARMES_R1.garantie) quand ARMES_R1.actif, sinon celles de C3. Pure. */
+export function garantieC3() {
+  return ARMES_R1.actif ? ARMES_R1.garantie : CARTES_C3.garantie;
+}
+/** Armes tenues attendues dès la vague n (calendrier de la garantie ; 1 avant la 1re entrée). Pure. */
+export function armesAttenduesC3(n) {
+  const C = garantieC3().calendrier; // § E6.R1 : garanties de R1 quand ARMES_R1.actif
+  let t = 1;
+  for (let k = 0; k < C.length; k++) if (n >= C[k][0]) t = C[k][1];
+  return t;
+}
+/** Probabilité de la 4e carte pour une Chance (mods.luck) donnée. Pure. */
+export function chance4eC3(luck) {
+  if (!CARTES_C3.quatrieme || !(luck > 0)) return 0;
+  return 1 - 1 / (1 + luck);
+}
+//#endregion e6:C3
+
+//#region e6:C4
+// =====================================================================================================================
+// REFONTE, CHANTIER C4 (ARCHITECTURE.md § E6.C4 ; docs/refonte-vs.md G3 ; décision de Femz du 23/11 : « environ 8 niveaux
+// écrits par arme »). Avant C4 : 5 stats × 5 rangs (WEAPONS[w].stats, niveau 1 à 21) ; une carte de montée = 1 rang sur
+// une stat tirée (≈ × 1,16 de DPS). Avec C4 : 8 NIVEAUX ÉCRITS, une carte = un niveau = la montée écrite ci-dessous.
+// Les VALEURS ne changent pas : un niveau écrit est un ensemble de rangs des tables d'aujourd'hui. Niveau 1 = rang 1
+// partout (valeurs de départ), niveau 8 = rang 5 partout (valeurs finales d'aujourd'hui) : le DPS du niveau 8 EST le
+// maximum actuel, sans arrondi. Les 20 rangs (5 stats × 4) sont regroupés en 7 montées d'environ 3 rangs.
+// Le niveau écrit se LIT dans les rangs (weapons.getNiveauEcrit : le plus haut niveau dont tous les rangs sont atteints) :
+// aucun état de plus, et les rangs posés ailleurs (coffres, marchand : C6) restent comptés. Niveau 8 ⇔ rang 5 partout ⇔
+// « niveau 21 » des rangs : évolutions (EVOLUTION.maxLevel 21), surcharge et recharges (§ E4.G, niveau des rangs 1 à 21)
+// ne changent pas.
+// =====================================================================================================================
+export const ARMES_C4 = {
+  niveauMax: 8,
+  // Lettres d'une montée : un rang de plus sur la stat. D dégâts, C cadence, N nombre (projectiles, disques, tourelles,
+  // échos…), Z zone ou portée, S stat spéciale (perforation, rebonds, durée…). Chaque lettre est présente 4 fois en tout
+  // (rang 1 → 5) : contrôlé ci-dessous au chargement.
+  lettres: 'DCNZS',
+  // Indice de DPS (G3) = dégâts × cadence × nombre, au niveau écrit. Un INDICE pour comparer les niveaux d'une même arme
+  // (pas des dégâts mesurés : zone, perforation, recharges et durée n'y entrent pas).
+  indiceDps: [STAT.DAMAGE, STAT.RATE, STAT.COUNT],
+  // Montées des niveaux 2 à 8 (7 par arme). Règle de G3 : « +1 nombre » aux niveaux 2, 5 et 7 (et 8) ; chaque montée
+  // touche dégâts, cadence ou nombre (× 1,33 à × 2 de DPS visé) ; zone aux niveaux 3, 5, 7, 8 ; spéciale aux 4, 6, 7, 8.
+  // Modèle = le Blaster de G3 (D D à 3, C C à 4). Écarts choisis à l'indice (docs/refonte/mesures/c4-armes.md) quand le
+  // modèle sortait de × 1,33-2 : dégâts plus tôt (lame, nappe, katana, fumée, frappe, grosse tourelle, marteau : cadence
+  // qui monte peu), disques et pompe (nombre qui monte peu : 2 → 6 disques, 5 → 12 plombs). Reste sous × 1,33 (lu à
+  // 2 décimales) : pompe niveau 3 (× 1,29) — aucun placement des dégâts et de la cadence ne fait mieux sans lâcher
+  // « +1 nombre aux niveaux 2, 5, 7 » (recherche exhaustive, § E6.C4).
+  montees: {
+    blaster: ['N', 'DDZ', 'CCS', 'NZ', 'DCS', 'NZS', 'DCNZS'],
+    orbitals: ['N', 'DDZ', 'CCS', 'NZ', 'DCS', 'CNZS', 'DNZS'],
+    shotgun: ['CN', 'DZ', 'CCS', 'NZ', 'DCS', 'DNZS', 'DNZS'],
+    emp: ['N', 'DDZ', 'CCS', 'NZ', 'DCS', 'NZS', 'DCNZS'],
+    rail: ['N', 'DDZ', 'CCS', 'NZ', 'DCS', 'NZS', 'DCNZS'],
+    rockets: ['N', 'DDZ', 'CCS', 'NZ', 'DCS', 'NZS', 'DCNZS'],
+    ricochet: ['N', 'DDZ', 'CCS', 'NZ', 'DCS', 'NZS', 'DCNZS'],
+    blade: ['N', 'DDZ', 'DCCS', 'NZ', 'DCS', 'NZS', 'CNZS'],
+    turret: ['N', 'DDZ', 'CCS', 'NZ', 'DCS', 'NZS', 'DCNZS'],
+    pool: ['N', 'DDZ', 'DCCS', 'NZ', 'DCS', 'NZS', 'CNZS'],
+    boomerang: ['N', 'DDZ', 'CCS', 'NZ', 'DCS', 'NZS', 'DCNZS'],
+    mines: ['N', 'DDZ', 'CCS', 'NZ', 'DCS', 'NZS', 'DCNZS'],
+    katana: ['N', 'DDZ', 'DCCS', 'NZ', 'DCS', 'NZS', 'CNZS'],
+    grenade: ['N', 'DDZ', 'CCS', 'NZ', 'DCS', 'NZS', 'DCNZS'],
+    smoke: ['N', 'DZ', 'DCCS', 'NZ', 'DCS', 'NZS', 'DCNZS'],
+    flash: ['N', 'DDZ', 'DCCS', 'NZ', 'DCS', 'NZS', 'CNZS'],
+    cannon: ['N', 'DDZ', 'DCCS', 'NZ', 'DCS', 'NZS', 'CNZS'],
+    hammer: ['N', 'DDZ', 'DCCS', 'NZ', 'DCS', 'NZS', 'CNZS'],
+  },
+};
+// Rangs (1 à 5) de chaque stat à chaque niveau écrit : RANGS_C4[(w × 8 + L − 1) × 5 + s], calculés UNE fois ici.
+export const RANGS_C4 = new Uint8Array(WEAPON_COUNT * ARMES_C4.niveauMax * STAT_COUNT);
+for (let w = 0; w < WEAPON_COUNT; w++) {
+  const M = ARMES_C4.montees[WEAPON_KEYS[w]];
+  const NM = ARMES_C4.niveauMax;
+  if (!M || M.length !== NM - 1) throw new Error('ARMES_C4 : ' + WEAPON_KEYS[w] + ' doit avoir ' + (NM - 1) + ' montées');
+  const r = [1, 1, 1, 1, 1];
+  for (let L = 1; L <= NM; L++) {
+    if (L > 1) {
+      let dps = false;
+      for (const ch of M[L - 2]) {
+        const s = ARMES_C4.lettres.indexOf(ch);
+        if (s < 0) throw new Error('ARMES_C4 : lettre « ' + ch + ' » inconnue (' + WEAPON_KEYS[w] + ')');
+        r[s]++;
+        if (ARMES_C4.indiceDps.indexOf(s) >= 0) dps = true;
+      }
+      if (!dps) throw new Error('ARMES_C4 : la montée ' + L + ' de ' + WEAPON_KEYS[w] + ' ne touche ni dégâts, ni cadence, ni nombre');
+    }
+    for (let s = 0; s < STAT_COUNT; s++) {
+      if (r[s] > STAT_MAX_LEVEL) throw new Error('ARMES_C4 : ' + WEAPON_KEYS[w] + ' dépasse le rang ' + STAT_MAX_LEVEL);
+      RANGS_C4[(w * NM + L - 1) * STAT_COUNT + s] = r[s];
+    }
+  }
+  for (let s = 0; s < STAT_COUNT; s++) if (r[s] !== STAT_MAX_LEVEL) throw new Error('ARMES_C4 : ' + WEAPON_KEYS[w] + ' finit sous le rang ' + STAT_MAX_LEVEL + ' (stat ' + STAT_KEYS[s] + ')');
+}
+/** Rang (1 à 5) de la stat s de l'arme w au niveau écrit L (1 à 8). Pure. */
+export function rangC4(w, L, s) {
+  return RANGS_C4[(w * ARMES_C4.niveauMax + L - 1) * STAT_COUNT + s];
+}
+/** Valeur de table (sans bonus) de la stat s de l'arme w au niveau écrit L. Pure. */
+export function statC4(w, L, s) {
+  return WEAPONS[w].stats[s][rangC4(w, L, s) - 1];
+}
+/** Indice de DPS (dégâts × cadence × nombre, valeurs de table) de l'arme w au niveau écrit L. Pure. */
+export function indiceDpsC4(w, L) {
+  let v = 1;
+  for (const s of ARMES_C4.indiceDps) v *= statC4(w, L, s);
+  return v;
+}
+//#endregion e6:C4
+
+//#region e6:C5
+// =====================================================================================================================
+// REFONTE, CHANTIER C5 (ARCHITECTURE.md § E6.C5 ; docs/refonte-vs.md G4, G5). Avant C5 : 10 bonus SANS emplacement
+// (5 crans chacun) + 17 objets dans 6 emplacements, à exemplaires sans limite (l'Overclock plafonné à 5) ; fusion dès que
+// les deux objets ont 5 exemplaires, tout de suite. Après : UN système de passifs — les 10 bonus et les 17 objets dans le
+// même tirage, 6 emplacements partagés, 5 niveaux chacun ; une évolution (arme au niveau 8 + catalyseur) et une fusion
+// (deux objets au niveau 5) arrivent au COFFRE suivant. Tous les chiffres de C5 sont ici ; progression.js, items.js et
+// ui.js n'en ont aucun en dur. `actif: false` rend le système d'avant (emplacements, plafonds, valeurs, fusion immédiate).
+// =====================================================================================================================
+export const PASSIFS_C5 = {
+  actif: true,
+  emplacements: 6, // passifs DIFFÉRENTS tenus (bonus + objets), comme les 6 emplacements d'armes (= ITEM_RULES.slots)
+  niveauMax: 5, // niveaux d'un passif ; un objet garde les valeurs de ses 5 premiers exemplaires (itemValue inchangée)
+  // Les 10 bonus (G4, colonne « Proposé »). gain = ce qu'un niveau ajoute ; regle 'plus' : mods[mod] += gain ;
+  // regle 'moins' : le multiplicateur du bonus vaut 1 − gain × niveau (−6 % par niveau = −30 % au niveau 5, et non
+  // 0,94^5) — appliqué à mods[mod] par rapport, pour garder la part de l'agent ; ligne / unite : la ligne de la carte.
+  // « Aujourd'hui » de G4 vérifié contre le code (27/11) : Puissance +10 %, Cadence +10 %, Zone +10 %, PV max +20 PV,
+  // Récupération +0,6 PV/s, Vitesse +8 %, XP +15 %, Critique +6 %, Plaques −8 % (0,92 composé), Propulseurs −12 % (0,88
+  // composé) : la fiche est juste (le code écrit 0,08 pour la cadence à la ligne de PROGRESSION, remplacé par 0,1 dans
+  // la région e5:O-noms-guide).
+  bonus: {
+    damage: { gain: 0.1, regle: 'plus', ligne: 'Dégâts', unite: 'pct' },
+    fireRate: { gain: 0.08, regle: 'plus', ligne: 'Cadence', unite: 'pct' },
+    area: { gain: 0.1, regle: 'plus', ligne: 'Zone et portée', unite: 'pct' },
+    maxHp: { gain: 20, regle: 'plus', ligne: 'PV max', unite: 'pv' }, // + le soin de 20 PV du choix (B.heal, inchangé)
+    regen: { gain: 0.3, regle: 'plus', ligne: 'Récupération', unite: 'pvs' },
+    moveSpeed: { gain: 0.08, regle: 'plus', ligne: 'Vitesse', unite: 'pct' },
+    xpGain: { gain: 0.08, regle: 'plus', ligne: 'XP des gemmes', unite: 'pct' },
+    crit: { gain: 0.06, regle: 'plus', ligne: 'Chance de critique', unite: 'pct' },
+    armor: { gain: 0.06, regle: 'moins', ligne: 'Dégâts reçus', unite: 'pctMoins' },
+    dashCd: { gain: 0.1, regle: 'moins', ligne: 'Recharge du dash', unite: 'pctMoins' },
+  },
+  // G5 : fusion = les deux objets au niveau 5 → au COFFRE suivant (le coffre ouvert l'arme ; l'écran de fusion se joue
+  // quand il est refermé). Déblocage (G5, G15 : succès « 1re évolution ») : le système de succès (DEFIS, 21 entrées, 3
+  // sortes de récompense : arme / objet / agent / recette) n'a pas de récompense « fonction » ; la condition est lue ici
+  // telle que le succès la posera : 'evolution' = au moins une évolution découverte (meta : coffre qui l'a donnée), lue
+  // au début de chaque partie (une récompense de succès vaut pour la partie suivante) ; 'toujours' = sans condition.
+  // ⚑ Femz / C12 : en faire un vrai succès avec sa fenêtre d'une ligne (G18). Méta 'tout' (?debug, mesures) : ouvertes.
+  fusions: { auCoffre: true, deblocage: 'evolution' },
+  // Garde-fous de G4 (leçon de Soulstone) : relevé au § E6.C5. Tout « +X % par statut » (dégâts selon les statuts de la
+  // cible, ou par exemplaire SANS plafond) est plafonné à parStatutMax ; AUCUN n'existe au 27/11 (le plafond attend C9 /
+  // C16). Les statuts (Virus, feu) s'ADDITIONNENT dans le tic (items.js dotTick) : aucun ne multiplie l'autre.
+  gardeFous: { parStatutMax: 0.2 },
+  couleurBonus: 0x74e09a, // case d'un bonus dans la rangée des passifs (le vert des améliorations : un bonus n'a pas de rang)
+  textes: {
+    passif: 'PASSIF', // étiquette de la carte : un seul mot pour les 27 passifs (G18 : un nom par concept)
+    niv: 'Niv. {n}', // case de la fiche, écran de fusion
+    niveau: 'NIVEAU', // fenêtre de détail de la pause (était « PILES »)
+    bulle: '{n} · niveau {v}', // bulle d'une case de passif du HUD (était « {n} ×{v} »)
+    caseVide: ['Case de passif vide', 'Les cartes de niveau et les coffres donnent des passifs.'],
+    lead: 'Deux objets au niveau 5 fusionnent : une place se libère.',
+    keeps: 'Garde les effets et les niveaux de',
+    // Lignes « pile » des objets dont le texte parlait d'exemplaires (C5 : plus aucun exemplaire visible). null = ligne
+    // retirée (le chiffre qui monte a sa propre ligne : lignesObjetC5).
+    piles: {
+      overclock: 'Jamais sous 40 PV max\nSans effet sur les armes de zone (roquettes, grenades…)',
+      capacitor: null,
+      shrapnel: '4 éclats par robot',
+      drone: '2e drone au niveau 5',
+      berserk: null, // « au plus +200 % » : hors d'atteinte en 5 niveaux (+100 %)
+    },
+    impulsion: "Dégâts de l'impulsion",
+    eclat: "Dégâts d'un éclat",
+    pvMax: 'PV max',
+    drones: 'Drones',
+  },
+};
+if (PASSIFS_C5.emplacements !== ITEM_RULES.slots) throw new Error('PASSIFS_C5.emplacements doit valoir ITEM_RULES.slots');
+for (const B of PROGRESSION.bonuses) if (!PASSIFS_C5.bonus[B.key]) throw new Error('PASSIFS_C5.bonus : ' + B.key + ' manquant');
+/** Gain par niveau et règle du bonus B (C5 actif : G4 ; sinon les valeurs d'avant : value, op 'add' | 'mul'). Pure. */
+export function pasBonusC5(B) {
+  return PASSIFS_C5.actif ? PASSIFS_C5.bonus[B.key] : null;
+}
+/** Multiplicateur (règle 'moins') ou somme (règle 'plus') du bonus B au niveau n, C5. Pure. */
+export function totalBonusC5(B, n) {
+  const P5 = PASSIFS_C5.bonus[B.key];
+  return P5.regle === 'moins' ? 1 - P5.gain * n : P5.gain * n;
+}
+/** Valeur totale du bonus B au niveau n, écrite (« +20 % », « +40 PV », « +0,6 PV/s », « −12 % »). Pure. */
+export function texteBonusC5(B, n) {
+  const P5 = PASSIFS_C5.bonus[B.key];
+  const v = P5.gain * n;
+  const fr = (x) => String(Math.round(x * 10) / 10).replace('.', ',');
+  if (P5.unite === 'pv') return '+' + fr(v) + ' PV';
+  if (P5.unite === 'pvs') return '+' + fr(v) + ' PV/s';
+  if (P5.unite === 'pctMoins') return '−' + fr(v * 100) + ' %';
+  return '+' + fr(v * 100) + ' %';
+}
+/** Ligne de la carte du bonus B, niveau a → b (a = 0 : « Dégâts : +10 % » ; sinon « Dégâts : +10 % → +20 % »). Pure. */
+export function ligneBonusC5(B, a, b) {
+  const P5 = PASSIFS_C5.bonus[B.key];
+  return P5.ligne + ' : ' + (a > 0 ? texteBonusC5(B, a) + ' → ' : '') + texteBonusC5(B, b);
+}
+/** Niveaux au plus de l'objet id (C5 : 5, ou moins si l'objet avait déjà un plafond plus bas). Pure. */
+export function plafondObjetC5(id) {
+  const m = itemMaxStacks(id);
+  return PASSIFS_C5.actif && m > PASSIFS_C5.niveauMax ? PASSIFS_C5.niveauMax : m;
+}
+/** Ligne « pile » de l'objet id sur une carte (C5 : plus aucun exemplaire ; '' = pas de ligne). Pure. */
+export function pileObjetC5(id) {
+  const I = ITEMS[id];
+  if (!PASSIFS_C5.actif || !(I.key in PASSIFS_C5.textes.piles)) return I.pile || '';
+  return PASSIFS_C5.textes.piles[I.key] || '';
+}
+/**
+ * § E6.C5 — lignes des AUTRES chiffres qui montent quand l'objet id passe du niveau a au niveau b (une ligne par chiffre,
+ * « \nNom : x → y » ; a = 0 : « \nNom : y ») : impulsion du Condensateur, éclat des Éclats, PV max de l'Overclock, drones
+ * du Drone compagnon (seulement quand leur nombre change). Pure : formules d'items.js (dmgBase + dmgPerStack × n…).
+ */
+export function lignesObjetC5(id, a, b) {
+  if (!PASSIFS_C5.actif) return '';
+  const I = ITEMS[id];
+  const T = PASSIFS_C5.textes;
+  const l = (nom, x, y) => '\n' + nom + ' : ' + (a > 0 ? x + ' → ' : '') + y;
+  if (I.key === 'capacitor') return l(T.impulsion, I.dmgBase + I.dmgPerStack * a, I.dmgBase + I.dmgPerStack * b);
+  if (I.key === 'shrapnel') return l(T.eclat, I.dmgBase + I.dmgPerStack * a, I.dmgBase + I.dmgPerStack * b);
+  if (I.key === 'overclock') return l(T.pvMax, '−' + I.hpPerStack * a, '−' + I.hpPerStack * b);
+  if (I.key === 'drone' && droneCount(b) !== droneCount(a)) return l(T.drones, droneCount(a), droneCount(b));
+  return '';
+}
+// Textes de l'écran de fusion (lus à son ouverture) : niveaux, plus d'exemplaires ; libellé de la rangée du HUD
+if (PASSIFS_C5.actif) {
+  FUSION_SCREEN.lead = PASSIFS_C5.textes.lead;
+  FUSION_SCREEN.keeps = PASSIFS_C5.textes.keeps;
+  HUD_X7.objets = 'PASSIFS'; // 'OBJETS' : la colonne porte aussi les bonus
+}
+//#endregion e6:C5
+
+//#region e6:C6
+// =====================================================================================================================
+// REFONTE, CHANTIER C6 (ARCHITECTURE.md § E6.C6 ; docs/refonte-vs.md G6, G12). Avant C6 : un coffre de porteuse = 3 lots
+// proposés, on en garde UN (relancer, passer, bannir) ; une arme NOUVELLE peut en sortir (calendrier d'armes, garantie) ;
+// un lot « +n niveaux » tirait n RANGS au hasard (Compilé 1, Optimisé 2, Chiffré 3 ; Brut 0) ; 3 ou 5 lots seulement
+// pour les porteuses Chiffré / Noyau / Root et le boss ; porteuses 1 par vague (2 à 9) puis 2 (dès 11) ≈ 1,2 coffre/min.
+// Le marchand vendait un RANG par stat (prix de la table de l'arme × 2,5 : 2 487 fragments pour finir le Blaster, 5 655
+// les roquettes). Après : TOUT est gagné, jamais d'arme nouvelle (l'évolution d'abord, sinon des niveaux ÉCRITS pour ce
+// qu'on tient), 1 / 3 / 5 lots ≈ 85 / 12 / 3 %, rareté = niveaux écrits ; le marchand vend des NIVEAUX (la ligne de la
+// carte) plus des stats isolées. Tous les chiffres de C6 sont ici ; chests.js, shop.js et ui.js n'en ont aucun en dur.
+// `actif: false` (coffres) ou `MARCHAND_C6.actif: false` rend le système d'avant.
+// =====================================================================================================================
+export const COFFRES_C6 = {
+  actif: true,
+  // G6 : rareté = nombre de NIVEAUX ÉCRITS d'un lot (arme : 8 niveaux, § E6.C4 ; passif : 5, § E6.C5). Index = RARITY.*.
+  // Noyau et Root n'ont pas de lot à eux (dropAt les ramène au plancher du gros lot, § E3.A) : valeur de Chiffré.
+  niveauxParRarete: [1, 2, 3, 4, 4, 4],
+  // G6 : taille d'un coffre de porteuse (ou de ravitaillement, point de restauration) : 5 lots avec p5, 3 avec p3, sinon
+  // 1 ; « plus la Chance » : p3 et p5 × (1 + mods.luck × chanceMul) (Puce de chance niveau 1 : +9 %). Le boss garde
+  // ELITES.chestSize (3 lots au rang 1, 5 dès le rang 2 : déjà la règle de G6) ; Noyau / Root aussi (3 / 5, § E3.A).
+  tailles: { p3: 0.12, p5: 0.03, chanceMul: 1 },
+  // G6 : porteuses aux vagues 2, 4, 6 et 8, puis une par vague hors boss jusqu'à la 29 (carriersForWave saute toujours
+  // les vagues de boss) : 21 porteuses + 6 boss en 30 vagues ≈ 0,8 / min. Même forme que CHESTS.carriers.
+  porteuses: [
+    { from: 2, to: 2, count: 1 },
+    { from: 4, to: 4, count: 1 },
+    { from: 6, to: 6, count: 1 },
+    { from: 8, to: 29, count: 1 },
+  ],
+  // Contenu d'un lot quand aucune évolution n'est prête : niveaux d'une arme tenue (niveau < 8) ou d'un passif tenu
+  // (niveau < 5), au hasard selon ces poids (une même chose au plus une fois par coffre) ; rien à monter : survoltage
+  // (si débloqué), sinon fragments (un lot au plus par coffre, comme avant).
+  poids: { arme: 1, passif: 1 },
+  // G5 × G6 — ⚑ Femz : la fusion S'AJOUTE aux lots du coffre (§ E6.C5 : écran de fusion à la fermeture) ; l'évolution
+  // s'ajoute aussi (bande de plus, en tête, dans la limite de ELITES.maxLots). true : l'évolution REMPLACE un lot (règle
+  // d'avant, § E3.B : elle prend la 1re bande, le dernier lot tiré sort).
+  evolutionRemplaceUnLot: false,
+  // G6 : jamais d'arme nouvelle (plus de calendrier d'armes ni de garantie au coffre : les armes viennent des cartes, G2).
+  armesEnCoffre: false,
+  // Tout est gagné : relancer, passer, bannir n'ont rien à faire au coffre (boutons masqués ; les compteurs restent).
+  outils: false,
+  // G3 / G12 / G18 — ⚑ Femz / C12 : le Survoltage (« Dépassement », après le niveau 8) est débloqué par un succès ; aucun
+  // succès ne donne de « fonction » aujourd'hui (§ E6.C5) : éteint, ni au coffre ni au marchand. true : comme avant.
+  survoltage: { debloque: false },
+  textes: {
+    titre: 'CACHE DÉCHIFFRÉE', // coffre de 1 lot (3 ou 5 : ELITES.jackpot.title, « GROS LOT · n LOTS »)
+    lead: 'Tout est à vous.',
+    prendre: 'Entrée : prendre',
+    niveau: 'Niveau {a} → {b}', // lot d'arme ou de passif (un chiffre par ligne : sa ligne à lui)
+    passif: 'PASSIF', // étiquette d'un lot de passif (G18 : le nom des cartes, § E6.C5)
+    // bannière d'une porteuse : la rareté dit les niveaux de chaque lot (la taille du coffre n'en dépend plus)
+    banniere: [' · +1 NIVEAU PAR LOT', ' · +2 NIVEAUX PAR LOT', ' · +3 NIVEAUX PAR LOT', ' · +4 NIVEAUX PAR LOT'],
+  },
+};
+/** Genre de lot « niveaux d'un bonus » (passif de C5 tenu par progression), à côté de LOT et LOT_EVOLUTION (gelés). */
+export const LOT_BONUS_C6 = 6;
+/** Niveaux écrits d'un lot de rareté r (G6). Pure. */
+export function niveauxLotC6(r) {
+  const T = COFFRES_C6.niveauxParRarete;
+  return T[r < 0 ? 0 : r < T.length ? r : T.length - 1];
+}
+if (COFFRES_C6.niveauxParRarete.length !== RARITY_COUNT) throw new Error('COFFRES_C6.niveauxParRarete : une valeur par rareté');
+
+export const MARCHAND_C6 = {
+  actif: true,
+  // G12 : prix du niveau L → L + 1 d'une arme (index L − 1), le même pour les 18 armes : 2 575 fragments pour finir une
+  // arme (≈ 2 487 du Blaster avant C6, vérifié : somme des 20 rangs × upgradePriceMul ; mais 5 655 pour les roquettes).
+  prixNiveau: [80, 120, 180, 270, 405, 608, 912],
+  // ⚑ Femz : niveau déjà entamé par des stats isolées → prix × rangs qui manquent / rangs du niveau (arrondi, ≥ 1).
+  prorata: true,
+  // G12 : « plus des stats isolées » — les 5 lignes d'avant (un rang, prix de la table × upgradePriceMul) restent.
+  statsIsolees: true,
+  // G12 — ⚑ de la fiche, NON codé : prix qui montent avec le temps (RoR2) ; la pression vient déjà du chrono.
+  textes: { ligne: 'Niveau', titre: 'Niveau {a} → {b}', phrase: 'Donne les gains d’une carte de niveau de {a}.' },
+};
+if (MARCHAND_C6.prixNiveau.length !== ARMES_C4.niveauMax - 1) throw new Error('MARCHAND_C6.prixNiveau : un prix par montée (niveaux 1 → 8)');
+/** Prix au marchand du niveau L → L + 1 ; manquants / total : rangs qui manquent / rangs de la montée (prorata). −1 au max. Pure. */
+export function prixNiveauC6(L, manquants, total) {
+  if (!(L >= 1 && L < ARMES_C4.niveauMax)) return -1;
+  const p = Math.round(MARCHAND_C6.prixNiveau[L - 1] * FRAGMENTS_R1.prixMul); // § E6.R1 : × prixMul
+  if (!MARCHAND_C6.prorata || !(total > 0) || manquants >= total) return p;
+  return Math.max(1, Math.round((p * manquants) / total));
+}
+// bannière des porteuses (H9, lue par waves.js) : niveaux par lot au lieu du nombre de lots (Noyau, Root : leur nombre de lots)
+CARRIER_RARITY.lotsC6 = CARRIER_RARITY.lots.map((t, r) => (r < COFFRES_C6.textes.banniere.length ? COFFRES_C6.textes.banniere[r] : t));
+//#endregion e6:C6
+
+//#region e6:C7
+// =====================================================================================================================
+// REFONTE, CHANTIER C7 (ARCHITECTURE.md § E6.C7 ; docs/refonte-vs.md G7 « PV et dégâts », G11). Avant C7 : PV et dégâts
+// des robots = formule du cahier (1 + 0,12 × (n − 1), waveHpMul / waveDmgMul) × prise en main des vagues 1-8 et croissance
+// × 1,03 / × 1,015 par vague dès la 6 (threatMul, § E2.S S5 et § E5.AJ) : rôdeur 10 / 13,3 / 48 / 72 / 102 PV et dégâts
+// × 0,40 / 0,81 / 2,24 / 3,11 / 4,10 aux vagues 1 / 5 / 10 / 15 / 20. Soin de 25 % des PV max à chaque bascule de vague
+// (PALIERS_VAGUES.soinBascule), 14 bornes de PV par vague (DECORS.count, DECORS.respawnPerWave). Après : une courbe
+// par points (vagues 1, 5, 10 … 30), interpolée en ligne droite entre deux points et prolongée par la pente du dernier
+// segment au-delà ; tous les types au prorata de leur base (PV de base × multiplicateur, le rôdeur en est l'étalon) ;
+// la densité (minimum en vie, threatMul 'alive') ne change pas. Boss, ses invocations et ses drones-boucliers : NON
+// touchés (C2, G9 : PV = base × niveau). waves.js, events.js, enemies.js (réparateur), main.js (soin de bascule) et
+// props.js (bornes) lisent les fonctions ci-dessous à chaque appel. `actif: false` rend la horde et les soins d'avant ;
+// `soins.actif: false` garde la horde de C7 avec les soins d'avant (mesure séparée de G11).
+// =====================================================================================================================
+export const HORDE_C7 = {
+  actif: true,
+  vagues: [1, 5, 10, 15, 20, 25, 30], // points de la courbe (G7)
+  // PV du RÔDEUR à ces vagues ; un autre type a ses PV de base × (ce nombre ÷ PV de base du rôdeur)
+  pvRodeur: [10, 14, 24, 32, 40, 48, 56],
+  // multiplicateur des dégâts de tous les robots (contact, tirs, explosions, robots d'événement) à ces vagues.
+  // CALIBRÉ (27/11, joueur-robot, docs/refonte/mesures/c7-avant-apres.md) : G7 proposait 0,5 / 0,8 / 1,0 / 1,2 / 1,4 /
+  // 1,6 / 1,8. Avec ceux-là, le débutant atteignait la vague 10 dans 10-11 parties sur 20 (cible ≥ 12) ; ses morts des
+  // vagues 6-9 ne bougeaient ni avec −10 / −17 % de dégâts, ni avec −15 % de PV, ni avec les soins d'avant (3-4 sur les
+  // 10 graines les plus dures) ; à 0,55 / 0,6 aux vagues 5 / 10 : 7 sur 10. La vague 1 revient à 0,4 (celle d'avant C7).
+  // PV : ceux de G7, inchangés (−15 % aux vagues 5-10 n'a rien changé).
+  degats: [0.4, 0.55, 0.6, 0.9, 1.2, 1.5, 1.8],
+  // G11, après mesure de la horde seule
+  soins: {
+    actif: true,
+    soinBascule: 0.1, // part des PV max rendue à chaque bascule de vague (avant : PALIERS_VAGUES.soinBascule = 0,25)
+    bornes: 7, // bornes de PV posées au début de chaque vague, et repoussées au plus par vague (avant : 14 et 14)
+    // Récupération (G4) : déjà posée par C5 (PASSIFS_C5, bonus regen +0,3 PV/s par niveau) — rien ici
+  },
+};
+if (HORDE_C7.pvRodeur.length !== HORDE_C7.vagues.length || HORDE_C7.degats.length !== HORDE_C7.vagues.length) throw new Error('HORDE_C7 : un PV et un dégât par vague-point');
+/** Valeur de la table `t` (une par HORDE_C7.vagues) à la vague n : droite entre deux points, pente du dernier segment au-delà. Pure. */
+export function courbeC7(t, n) {
+  const V = HORDE_C7.vagues;
+  const L = V.length;
+  if (n <= V[0]) return t[0];
+  for (let k = 1; k < L; k++) if (n <= V[k]) return t[k - 1] + ((t[k] - t[k - 1]) * (n - V[k - 1])) / (V[k] - V[k - 1]);
+  return t[L - 1] + ((t[L - 1] - t[L - 2]) * (n - V[L - 1])) / (V[L - 1] - V[L - 2]);
+}
+/** Multiplicateur de PV des robots de la vague n (PV de base × ceci). Avant C7 : waveHpMul × threatMul. Pure. */
+export function hordePvMul(n) {
+  if (!HORDE_C7.actif) return waveHpMul(n) * threatMul(n, 'hp');
+  return courbeC7(HORDE_R1.actif ? HORDE_R1.pvRodeur : HORDE_C7.pvRodeur, n) / ENEMIES.types[ENEMY.RODEUR].hp; // § E6.R1
+}
+/** Multiplicateur de dégâts des robots de la vague n. Avant C7 : waveDmgMul × threatMul. Pure. */
+export function hordeDegatsMul(n) {
+  if (!HORDE_C7.actif) return waveDmgMul(n) * threatMul(n, 'dmg');
+  return courbeC7(HORDE_R1.actif ? HORDE_R1.degats : HORDE_C7.degats, n); // § E6.R1
+}
+/** Multiplicateur du soin d'un réparateur à la vague n (HEAL.amount × ceci) : suit les PV de la horde. Avant : waveHpMul. Pure. */
+export function soinReparateurMul(n) {
+  if (!HORDE_C7.actif) return waveHpMul(n);
+  return hordePvMul(n) / hordePvMul(1);
+}
+const soinsC7 = () => HORDE_C7.actif && HORDE_C7.soins.actif;
+/** Part des PV max rendue à chaque bascule de vague (main.basculer). Pure. */
+export function soinBasculeC7() {
+  if (HORDE_R1.actif && typeof HORDE_R1.soinBascule === 'number') return HORDE_R1.soinBascule; // § E6.R1 : soin de bascule de R1 (0 = aucun)
+  return soinsC7() ? HORDE_C7.soins.soinBascule : PALIERS_VAGUES.soinBascule;
+}
+/** Bornes de PV posées au début d'une vague (cible) et repoussées au plus par vague (props.spawnWave). Pure. */
+export function bornesCibleC7() {
+  if (HORDE_R1.actif && HORDE_R1.bornes > 0) return HORDE_R1.bornes; // § E6.R1
+  return soinsC7() ? HORDE_C7.soins.bornes : DECORS.count;
+}
+export function bornesRepousseC7() {
+  if (HORDE_R1.actif && HORDE_R1.bornes > 0) return HORDE_R1.bornes; // § E6.R1
+  return soinsC7() ? HORDE_C7.soins.bornes : DECORS.respawnPerWave;
+}
+//#endregion e6:C7
+
+//#region e6:C11
+// =====================================================================================================================
+// REFONTE, CHANTIER C11 (ARCHITECTURE.md § E6.C11 ; docs/refonte-vs.md G14). Avant C11 (0.5.19 → C7) : les Pixelz
+// n'achètent que du CONTENU (11 éléments de META.prix, 12 760 Pixelz : armes, objets, utilitaires), aucune stat
+// permanente. Après : une boutique de STATS permanentes (la table de G14), avec remboursement total et désactivation ;
+// le contenu passe aux succès (G15, chantier C12) — jusqu'à C12, il reste en vente derrière `contenuEnVente` (filet).
+// meta.js (région e6:C11) tient les rangs, les prix et la migration ; progression.js, items.js et meta.finishRun
+// appliquent les effets ; ui-hub.js montre la boutique dans l'onglet Déblocages. `actif: false` rend la boutique
+// d'avant (contenu seul, aucun effet, rangs gardés dans la sauvegarde mais ignorés).
+// =====================================================================================================================
+export const BOUTIQUE_C11 = {
+  actif: true,
+  // ⚑ Femz / C12 : le contenu de META.prix reste en vente tant que C12 n'a pas ses succès (vrai = filet). Faux : plus de
+  // contenu en vente ; un succès qui le « mettait en vente » le DÉBLOQUE ; ce qui était en vente dès le départ
+  // (META.enVenteDepart) est débloqué d'office ; ce qui a été acheté reste débloqué (migration ci-dessous).
+  contenuEnVente: true,
+  // Prix (G14) = base × (rang + 1) + ⌊pas × croissance^N⌋ — rang = rang déjà acheté de CETTE amélioration (0 au 1er
+  // achat), N = rangs achetés en tout, toutes améliorations (un remboursement le remet à 0).
+  prix: { pas: 20, croissance: 1.1 }, // Femz (28/11) : marche 20 au lieu de 5 (G14) — début inchangé ou presque, fin chère : ≈ 27 victoires pour tout
+  // La table de G14, dans son ordre. effet = gain d'UN rang ; mod = ce que le rang change en partie (lu par
+  // progression.appliquerBoutiqueC11, items.js, meta.finishRun) ; apresSucces = achetable (et visible) seulement
+  // après son succès (clé `outil:<key>` dans les déblocages : C12 la donne par un succès DEBLOQUE) ; ⚑ Femz.
+  ameliorations: [
+    { key: 'puissance', nom: 'Puissance', rangs: 5, effet: 0.04, base: 40, mod: 'damageMul', icone: 'sr-b-damage', desc: 'Augmente les dégâts des armes et des objets.', ligne: '+{v} % de dégâts', pct: true },
+    { key: 'pv', nom: 'PV max', rangs: 3, effet: 0.1, base: 40, mod: 'maxHp', icone: 'sr-b-maxHp', desc: 'Augmente les PV max au départ de chaque partie.', ligne: '+{v} % de PV max', pct: true },
+    { key: 'recuperation', nom: 'Récupération', rangs: 5, effet: 0.1, base: 40, mod: 'regenPerSec', icone: 'sr-b-regen', desc: 'Régénère des PV tout seul, petit à petit.', ligne: '+{v} PV par seconde', pct: false },
+    { key: 'pixelz', nom: 'Pixelz', rangs: 5, effet: 0.1, base: 40, mod: 'pixelz', icone: 'sr-i-pixel', desc: 'Augmente les Pixelz gagnés à chaque partie.', ligne: '+{v} % de Pixelz', pct: true },
+    { key: 'collecte', nom: 'Collecte', rangs: 2, effet: 0.2, base: 50, mod: 'pickupRadiusMul', icone: 'sr-m-magnet', desc: 'Augmente le rayon de collecte des gemmes et des fragments.', ligne: '+{v} % de rayon de collecte', pct: true },
+    { key: 'zone', nom: 'Zone', rangs: 2, effet: 0.05, base: 60, mod: 'areaMul', icone: 'sr-b-area', desc: 'Augmente la zone et la portée des armes.', ligne: '+{v} % de zone', pct: true },
+    { key: 'vitesse', nom: 'Vitesse', rangs: 2, effet: 0.04, base: 60, mod: 'moveSpeedMul', icone: 'sr-b-moveSpeed', desc: 'Augmente la vitesse de déplacement.', ligne: '+{v} % de vitesse', pct: true },
+    { key: 'blindage', nom: 'Blindage', rangs: 3, effet: 0.03, base: 80, mod: 'damageTakenMul', icone: 'sr-b-armor', desc: 'Réduit les dégâts reçus à chaque coup.', ligne: '−{v} % de dégâts reçus', pct: true },
+    { key: 'chance', nom: 'Chance', rangs: 3, effet: 0.05, base: 80, mod: 'luck', icone: 'sr-m-luck', desc: 'Augmente les chances d’une 4e carte et de meilleurs coffres.', ligne: '+{v} % de chance', pct: true },
+    { key: 'cadence', nom: 'Cadence', rangs: 2, effet: 0.03, base: 120, mod: 'fireRateMul', icone: 'sr-b-fireRate', desc: 'Augmente la cadence de tir de toutes les armes.', ligne: '+{v} % de cadence', pct: true },
+    { key: 'apprentissage', nom: 'Apprentissage', rangs: 5, effet: 0.03, base: 120, mod: 'xpGainMul', icone: 'sr-b-xpGain', desc: 'Augmente l’XP rapportée par chaque gemme.', ligne: '+{v} % d’XP', pct: true },
+    { key: 'relancer', nom: 'Relancer', rangs: 3, effet: 1, base: 60, mod: 'outil', apresSucces: true, icone: 'sr-b-default', desc: 'Retire les cartes de niveau proposées et en tire d’autres.', ligne: ['{v} relance par partie', '{v} relances par partie'], pct: false },
+    { key: 'passer', nom: 'Passer', rangs: 3, effet: 1, base: 30, mod: 'outil', apresSucces: true, icone: 'sr-b-default', desc: 'Refuse les cartes de niveau contre de l’XP.', ligne: ['{v} passe par partie', '{v} passes par partie'], pct: false },
+    { key: 'bannir', nom: 'Bannir', rangs: 3, effet: 1, base: 30, mod: 'outil', apresSucces: true, icone: 'sr-b-default', desc: 'Retire une carte de niveau pour toute la partie.', ligne: ['{v} bannissement par partie', '{v} bannissements par partie'], pct: false },
+    { key: 'verrouiller', nom: 'Verrouiller', rangs: 3, effet: 1, base: 60, mod: 'outil', apresSucces: true, icone: 'sr-i-lock', desc: 'Garde une carte de niveau pour le tirage suivant.', ligne: ['{v} verrou par partie', '{v} verrous par partie'], pct: false },
+    // Femz (28/11) : Résurrection est DONNÉE par la 1re victoire (G15, vague 30), pas vendue. parVictoire : jamais en
+    // vente, cachée avant, au rang max après (meta.marquerVictoire, appelé par l'écran de victoire de C2) ; pas comptée
+    // dans les rangs achetés (N), rien à rembourser ; désactivable comme les autres. base : 0 (aucun prix).
+    { key: 'resurrection', nom: 'Résurrection', rangs: 1, effet: 1, base: 0, parVictoire: true, mod: 'resurrection', icone: 'sr-m-save', desc: 'Ressuscite l’agent une fois par partie quand il tombe.', ligne: ['{v} résurrection par partie', '{v} résurrections par partie'], pct: false },
+  ],
+  // Résurrection (en partie, items.onPlayerHitF, APRÈS la Sauvegarde) : PV rendus (part des PV max), invulnérabilité (s)
+  resurrection: { pv: 0.5, invulnS: 2, banniere: 'RÉSURRECTION' },
+  // Sauvegardes des joueurs (meta.load). version : migration faite une fois par profil (data.boutique.version).
+  // Femz (28/11) : quand le contenu quitte la boutique (contenuEnVente faux), ce qui a été ACHETÉ reste débloqué, sans
+  // rien rendre (rembourserContenu faux). Vrai : son prix actuel (META.prix) serait aussi rendu en Pixelz.
+  migration: { version: 1, rembourserContenu: false },
+  // Onglet Déblocages : la catégorie des améliorations, en tête (navigation : 3 cartes par rangée, HUB.colonnes)
+  textes: {
+    categorie: 'Améliorations permanentes',
+    compte: ' rangs', // « 4 / 47 rangs »
+    sorte: 'Amélioration',
+    rang: 'Rang {a} / {b}',
+    maintenant: 'Maintenant : ',
+    aucun: 'aucun effet',
+    prochain: 'Au rang {n} : ',
+    max: 'Rang maximum',
+    acheter: 'Améliorer',
+    desactiver: 'Désactiver',
+    activer: 'Réactiver',
+    desactivee: 'Désactivée : sans effet en partie',
+    rembourser: 'Tout rembourser',
+    rembourserConfirm: 'Confirmer : rendre {n} ?', // {n} = « 345 Pixelz »
+    rembourserRien: 'Rien à rembourser',
+  },
+};
+/** L'amélioration de clé `key` (BOUTIQUE_C11.ameliorations), ou null. Pure. */
+export function ameliorationC11(key) {
+  const L = BOUTIQUE_C11.ameliorations;
+  for (let i = 0; i < L.length; i++) if (L[i].key === key) return L[i];
+  return null;
+}
+/** Prix du rang suivant (G14) : base × (rang + 1) + ⌊pas × croissance^N⌋. Pure. */
+export function prixC11(base, rang, N) {
+  const P = BOUTIQUE_C11.prix;
+  return base * (rang + 1) + Math.floor(P.pas * Math.pow(P.croissance, N) + 1e-9);
+}
+/** Effet total de `rang` rangs de l'amélioration A (effet × rang, arrondi au millième). Pure. */
+export function effetC11(A, rang) {
+  return Math.round(A.effet * rang * 1000) / 1000;
+}
+/** Ligne d'effet pour `rang` rangs : « +8 % de dégâts », « 2 relances par partie ». Pure (hors combat : une chaîne). */
+export function ligneC11(A, rang) {
+  const e = effetC11(A, rang);
+  const v = A.pct ? Math.round(e * 1000) / 10 : e;
+  const t = Array.isArray(A.ligne) ? A.ligne[v <= 1 ? 0 : 1] : A.ligne;
+  return t.replace('{v}', String(v).replace('.', ','));
+}
+/** Total des prix pour TOUT acheter (ordre indifférent : Σ base × (r + 1) + Σ ⌊pas × croissance^N⌋). Pure. */
+export function prixTotalC11(filtre = null) {
+  let s = 0;
+  let N = 0;
+  for (const A of BOUTIQUE_C11.ameliorations) {
+    if (A.parVictoire || (filtre && !filtre(A))) continue; // Résurrection : donnée par la 1re victoire, pas vendue
+    for (let r = 0; r < A.rangs; r++) s += prixC11(A.base, r, N++);
+  }
+  return s;
+}
+//#endregion e6:C11
+//#region e6:C10
+// =====================================================================================================================
+// REFONTE, CHANTIER C10 (ARCHITECTURE.md § E6.C10 ; docs/refonte-vs.md G13). Avant C10 : le passif d'un agent est figé
+// (Réflexe −0,15 s de dash par critique, Conversion 1 % de dégâts par 1 % évité, Frappe de l'ombre +25 % de critique à
+// moins de 3 m) ; aucune Ascension ; Shinobi débloqué par 2 000 robots détruits au cumul. Après : chaque passif GRANDIT
+// avec le niveau du joueur (un palier tous les 5 niveaux, plafond au niveau 40), la règle d'origine gardée ; chaque
+// agent a une Ascension (jauge propre, mini-objectif, forme de 35 s) ; Shinobi débloqué par le 1er boss. Tous les
+// chiffres de C10 sont ici ; agents.js, ascension.js, ui-ascension.js n'en ont aucun en dur. `AGENTS_C10.actif = false`
+// rend le passif figé d'avant ; `ASCENSION_C10.actif = false` retire jauge, objectifs et formes (rien n'est lâché ni
+// marqué) ; `DEBLOCAGES_C10.actif = false` rend la condition d'avant du Shinobi (2 000 robots au cumul).
+// =====================================================================================================================
+export const AGENTS_C10 = {
+  actif: true,
+  pasNiveaux: 5, // un palier tous les 5 niveaux du joueur (niveau 5 = palier 1)…
+  paliersMax: 8, // … jusqu'au niveau 40 (palier 8)
+  // G13 : ce qu'un palier ajoute (règle d'origine gardée)
+  eclaireur: { cadence: 0.05 }, // +5 % de cadence par palier (× 1 + 0,05 k, sur toutes les armes) : +40 % au plus
+  bastion: { blindage: 0.02 }, // −2 points de dégâts reçus par palier (0,85 → 0,69 au plus) : Conversion +2 % de dégâts
+  shinobi: { critPres: 0.03 }, // +3 points de chance de critique de près par palier (25 % → 49 % au plus)
+  // textes (un chiffre par ligne) : fiche de l'écran Agents, notification de palier en partie
+  textes: {
+    croissance: [
+      'Tous les 5 niveaux : +5 % de cadence.',
+      'Tous les 5 niveaux : −2 % de dégâts reçus.',
+      'Tous les 5 niveaux : +3 % de critique de près.',
+    ],
+    kicker: 'PASSIF RENFORCÉ',
+    // nom de la notification : « Réflexe · palier 3 » ; effet : la valeur totale du palier
+    palier: ' · palier ',
+    effet: ['Cadence +{v} %', 'Dégâts reçus −{v} %', 'Critique de près +{v} %'],
+  },
+};
+/** Palier du passif au niveau `niveau` du joueur (0 sous le niveau 5 ; AGENTS_C10.paliersMax au plus). Pure. */
+export function palierPassifC10(niveau) {
+  if (!AGENTS_C10.actif || !(niveau >= AGENTS_C10.pasNiveaux)) return 0;
+  const k = Math.floor(niveau / AGENTS_C10.pasNiveaux);
+  return k > AGENTS_C10.paliersMax ? AGENTS_C10.paliersMax : k;
+}
+
+export const ASCENSION_C10 = {
+  actif: true,
+  // Déclenchement (Femz, 28/11, § E6.C10b) : AUTOMATIQUE — la forme part dès que la jauge est pleine (comme la Frappe
+  // éclair depuis le 22/11). Plus de touche ni de ligne « Ascension » au tableau Touches (l'action est retirée).
+  // Déblocage (G13 : « débloquée par un succès propre à l'agent » ; les succès sont C12). ⚑ Femz : débloquée par
+  // défaut pour pouvoir jouer et tester. false : verrouillée tant que la méta n'a pas la clé `ascension:<agent>`
+  // (C12 : meta.cleDebloquee(cle) — voir ascension.debloquee).
+  debloquee: true,
+  cle: 'ascension:', // + clé de l'agent ('ascension:eclaireur'…)
+  // Éclaireur — enchaîner `dashs` dashs sans être touché (un coup reçu remet le compte à 0 ; un coup encaissé par le
+  // Pare-feu ne compte pas, aucun PV perdu) → cadence × cadenceMul pendant duree s. NOM : la seule ligne à changer
+  // (Femz, 28/11 : « Surrégime » reste à la fusion ; « Hyperfréquence » choisi le 28/11 au soir — « Emballement »
+  // écarté, trop proche de l'élite « EMBALLÉ » prévue en C15). Tout texte qui le cite le lit ici (HUD, fiche, notification).
+  eclaireur: { nom: 'Hyperfréquence', dashs: 8, duree: 35, cadenceMul: 2 },
+  // Bastion — ramasser `ferraille` pièces lâchées par les blindés → Forteresse : tourelles × tourellesMul (tourellesMax au
+  // plus), vitesse × vitesseMul pendant duree s. Pièces : parBlinde par blindé détruit (parElite pour une élite) ; au sol
+  // vie s (clignotent les clignote dernières), attirées à `aimant` m, ramassées à `ramassage` m ; `cap` au sol au plus
+  bastion: {
+    nom: 'Forteresse', ferraille: 10, duree: 35, tourellesMul: 2, tourellesMax: 8, vitesseMul: 0.7,
+    parBlinde: 1, parElite: 3, vie: 30, clignote: 5, aimant: 3.5, vitesseAimant: 14, ramassage: 0.9, cap: 24,
+    taille: 0.42, hauteur: 0.18, flottement: 0.06, rotation: 2.2, couleur: 0x9aa4ad, lueur: 0xffb347, eparpille: 0.9,
+  },
+  // Shinobi — « contrat » : une élite à l'écran (à moins de `portee` m) est marquée ; la détruire remplit la jauge
+  // (`contrats` contrats). Le contrat tombe si l'élite n'est pas détruite en `vie` s, ou disparaît sans être détruite
+  // (purge, repli) : une autre sera marquée `attente` s plus tard. → Ombre pendant duree s (Femz, 28/11, § E6.C10b) :
+  // critique garanti sur un robot à moins de AGENTS[SHINOBI].passive.critNearDist m (la distance de Frappe de l'ombre,
+  // lue là) ; intouchable `intouchable` s après un robot détruit, au plus une fois toutes les `intouchableToutes` s
+  // (2 s sur 6 : 33 % au plus de la forme)
+  shinobi: {
+    nom: 'Ombre', contrats: 1, duree: 35, intouchable: 2, intouchableToutes: 6,
+    portee: 20, vie: 40, attente: 3, periode: 0.5, anneau: 1.6, anneauToutes: 0.6, couleur: 0xef9628,
+  },
+  // retour visuel : anneaux au sol (fx.spawnRing, couleur de l'agent ; le rouge reste aux dangers, G19), secousse
+  effets: {
+    plein: { rayon: 2.4, secondes: 0.5 }, // jauge pleine
+    depart: { rayon: 7, secondes: 0.7, second: 4, trauma: 0.35 }, // la forme part : deux anneaux, secousse
+    pouls: { rayon: 2.2, secondes: 0.6, toutes: 0.8 }, // pendant la forme
+    fin: { rayon: 3, secondes: 0.5 },
+    ombre: { rayon: 1.2, secondes: 0.35 }, // un robot détruit pendant l'Ombre : intouchable (petit anneau)
+  },
+  // sons de la banque existante (aucun nouveau fichier) : jauge pleine, départ, ferraille ramassée, contrat posé, rempli
+  sons: { plein: SFX.CD_READY, depart: SFX.EVOLVE, ferraille: SFX.FRAGMENT, contrat: SFX.ELITE_MOD, rempli: SFX.JACKPOT },
+  // HUD (src/ui-ascension.js) : jauge sous la rangée d'armes ; textes un chiffre par ligne
+  textes: {
+    titre: 'ASCENSION',
+    objectif: ['Dashs sans être touché', 'Ferraille des blindés', 'Contrat : détruire l’élite marquée'],
+    secondes: ' s',
+    // effet de la forme, \n : une ligne par chiffre (Ombre : posé plus bas, la distance est lue dans le passif)
+    effet: ['Cadence × 2', 'Tourelles × 2\nVitesse × 0,7', ''],
+    // notification quand la jauge est pleine (la forme part aussitôt) : « ASCENSION » / nom / effet
+    kicker: 'ASCENSION',
+    // fiche de l'écran Agents : une ligne « Ascension » (G13, U3 : « visible une fois débloquée »)
+    fiche: 'Ascension · ',
+    ficheTexte: [
+      'Enchaîner 8 dashs sans être touché.\nCadence × 2.\nDurée : 35 s.',
+      'Ramasser 10 ferrailles de blindés.\nTourelles × 2.\nVitesse × 0,7.\nDurée : 35 s.',
+      '', // Ombre : posé plus bas (distance de Frappe de l'ombre, intouchable, une fois toutes les 6 s)
+    ],
+  },
+};
+{
+  // § E6.C10b : textes de l'Ombre écrits avec les réglages (un chiffre par ligne)
+  const O = ASCENSION_C10.shinobi;
+  const dist = String(AGENTS[AGENT.SHINOBI].passive.critNearDist).replace('.', ',');
+  const T = ASCENSION_C10.textes;
+  T.effet[AGENT.SHINOBI] = 'Critique garanti à moins de ' + dist + ' m';
+  T.ficheTexte[AGENT.SHINOBI] = 'Détruire l’élite marquée.\nCritique garanti à moins de ' + dist + ' m.\nIntouchable ' + O.intouchable + ' s après un robot détruit.\nUne fois toutes les ' + O.intouchableToutes + ' s.\nDurée : ' + O.duree + ' s.';
+}
+/** Codes des notifications de C10 (ui.toastSucces) : palier du passif, jauge pleine (hors des succès et de la Sauvegarde). */
+export const TOAST_C10 = Object.freeze({ PALIER: 110, PLEIN: 111 });
+/** Réglages de la forme de l'agent a (eclaireur, bastion, shinobi). */
+export function ascensionDe(a) {
+  return a === AGENT.BASTION ? ASCENSION_C10.bastion : a === AGENT.SHINOBI ? ASCENSION_C10.shinobi : ASCENSION_C10.eclaireur;
+}
+/** Objectif chiffré de la jauge de l'agent a (dashs, ferrailles, contrats). Pure. */
+export function objectifAscensionC10(a) {
+  return a === AGENT.BASTION ? ASCENSION_C10.bastion.ferraille : a === AGENT.SHINOBI ? ASCENSION_C10.shinobi.contrats : ASCENSION_C10.eclaireur.dashs;
+}
+// § E6.C10b : déclenchement automatique — l'action « Ascension » (ACTION_COUNT + 2, touche F, ligne du tableau Touches) est
+// retirée : ACTION_TOTAL est revenu à ACTION_COUNT + 2 (région e5:C), le tableau a de nouveau 8 + 9 lignes.
+CAPS.ferraille = ASCENSION_C10.bastion.cap; // InstancedMesh « ferraille » (src/ascension.js)
+// Forteresse : tourelles × 2 → CAPS.turrets passe de 5 à tourellesMax (tableaux de weapons.js, ombres de contact, ARG)
+if (ASCENSION_C10.actif && CAPS.turrets < ASCENSION_C10.bastion.tourellesMax) CAPS.turrets = ASCENSION_C10.bastion.tourellesMax;
+
+// G13 : déblocage du Shinobi par le 1er boss (au lieu de 2 000 robots au cumul). § E6.C10b (Femz, 28/11) : UN SEUL succès
+// au 1er boss — « Redémarrage forcé » (`boss1`, nom gardé) débloque le Shinobi ; `kills2000` (« Purge de masse ») reprend
+// sa condition et ses textes d'avant C10 (2 000 robots au cumul). Sa récompense d'origine était le Shinobi : il reprend
+// celle que `boss1` donnait (la Sauvegarde mise en vente), pour qu'elle reste achetable (⚑ C12 refait les succès). Une
+// sauvegarde qui a déjà le Shinobi le garde (« agent:shinobi » est dans data.unlocked, jamais retiré). La méta (meta.js)
+// n'est pas touchée.
+export const DEBLOCAGES_C10 = {
+  actif: true,
+  shinobi: { cle: 'boss1', reward: 'agent:shinobi', sorte: DEFI_RECOMP.DEBLOQUE },
+  // ce que boss1 donnait (Sauvegarde en vente) passe à kills2000
+  echange: { cle: 'kills2000' },
+};
+if (DEBLOCAGES_C10.actif) {
+  const D = DEFIS.list.find((d) => d.key === DEBLOCAGES_C10.shinobi.cle);
+  const K = DEFIS.list.find((d) => d.key === DEBLOCAGES_C10.echange.cle);
+  DEFIS.avantC10 = { boss1: { reward: D.reward, sorte: D.sorte }, kills2000: { reward: K.reward, sorte: K.sorte } }; // tests
+  K.reward = D.reward;
+  K.sorte = D.sorte;
+  D.reward = DEBLOCAGES_C10.shinobi.reward;
+  D.sorte = DEBLOCAGES_C10.shinobi.sorte;
+}
+//#endregion e6:C10
+//#region e6:C2
+// =====================================================================================================================
+// REFONTE, CHANTIER C2, 1re moitié « C2a » (ARCHITECTURE.md § E6.C2 ; docs/refonte-vs.md G1, G8, G9). Avant C2 : la partie
+// n'avait pas de fin (boss toutes les 5 vagues, prolongés par bossMutations) ; PV du boss = BOSS.hp × bossPvMul (1 000 au
+// rang 1, puis formule de la vague × rang × 1,6) ; dégâts du boss, de ses invocations et de ses drones-boucliers =
+// waveDmgMul × bossPriseEnMain (× 2,24 / 4,10 / 6,50 aux vagues 10 / 20 / 30, quand la horde de C7 frappe × 0,6 / 1,2 /
+// 1,8) ; invocations et drones aux PV d'avant C7 ; population minimale qui monte toujours (sauf × 0,3 au boss, C1).
+// Après : 30 vagues et une victoire, Initiation de 10 vagues pour la toute 1re partie, temps total au HUD, PV du boss =
+// base × niveau du joueur (G9), dégâts du boss sur une courbe à eux, invocations et drones sur la horde de C7, respiration
+// de G8. Chaque table a son `actif` : false rend le comportement d'avant (vieux tests). Lu à chaque appel (SR_REGLAGES).
+// C2b (après C2a) : boss de rang 5 neuf, boss final à 3 phases, Purge — points d'accroche : PARTIE_C2.apres, BOSS_C2.final.
+// =====================================================================================================================
+export const PARTIE_C2 = {
+  actif: true, // false : partie sans fin (avant C2)
+  vagues: 30, // G1 : la partie finit à la mort du boss de cette vague (victoire)
+  // G1 (validé par Femz le 23/11) : la toute 1re partie du profil s'arrête à la vague 10 sur une victoire ; elle débloque
+  // la partie de 30 vagues. Tant que l'Initiation n'est pas GAGNÉE, la partie suivante en est une aussi (⚑ Femz).
+  initiation: {
+    actif: true,
+    vagues: 10,
+    cle: 'partie:complete', // clé écrite dans meta.unlocked (meta.marquerInitiation) à la victoire de l'Initiation
+    // ⚑ Femz : un profil d'avant C2 dont le record atteint cette vague a déjà passé le boss de la vague 10 → Initiation
+    // tenue pour faite (il ne rejoue pas 10 vagues). 0 = jamais.
+    recordSuffit: 11,
+    // Forçage (tests, joueur-robot) : null = la méta décide ; true = faite (partie de 30 vagues) ; false = à faire.
+    // Adresse : ?initiation=faite | afaire (seulement avec ?debug, lu par main.js) ; sinon SR_REGLAGES.
+    forcer: null,
+    urlParam: 'initiation',
+  },
+  // G1 : « le chrono atteint 28:15 à la fin de la vague 30, PLUS le temps des boss ». true : une vague de boss finit quand
+  // son boss est détruit ET son chrono à 0 (le boss tué avant la fin du chrono laisse l'escorte × 0,3 jusqu'au bout : la
+  // respiration de G8) ; la vague finale finit à la mort de son boss (victoire). false : à la mort du boss (avant C2).
+  bossAttendChrono: true,
+  // Après la victoire de la vague `vagues` : 'fin' = écran de victoire ; 'purge' = la Purge arrive (G8, § E6.C2b : PURGE_C2B),
+  // puis l'écran de victoire quand elle finit. L'Initiation finit toujours sur l'écran.
+  apres: 'purge',
+  textes: {
+    titre: 'Victoire', // remplace « Hors service » sur l'écran de fin
+    partie: 'Protocole accompli', // 1re ligne sous le titre (partie de 30 vagues)
+    partieDetail: '{n} vagues tenues, boss final détruit.', // 2e ligne
+    initiation: 'Initiation réussie', // 1re ligne (Initiation)
+    initiationDetail: 'La partie complète est débloquée : {n} vagues.', // 2e ligne
+    cellule: 'vagues tenues', // libellé de la 1re case (au lieu de « vague atteinte »)
+    hud: 'Temps', // pastille du temps total, à côté de la vague
+    hudInitiation: 'Initiation : vague {n}', // à gauche du bloc de la vague pendant une Initiation : le but de la partie
+  },
+  son: SFX.NEW_BEST, // son de l'écran de victoire (au lieu de GAME_OVER)
+  piste: 'restauration', // musique de l'écran de victoire (celle du menu ; la défaite garde 'segfault')
+};
+
+/**
+ * Dernière vague de la partie : PARTIE_C2.vagues, ou initiation.vagues si l'Initiation n'est pas faite ; 0 = pas de fin
+ * (actif = false). initiationFaite : lu dans la méta par main.js au départ de la partie. Pure.
+ */
+export function derniereVagueC2(initiationFaite) {
+  const P = PARTIE_C2;
+  if (!P.actif) return 0;
+  return P.initiation.actif && !initiationFaite ? P.initiation.vagues : P.vagues;
+}
+
+/** Une vague de boss attend-elle la fin de son chrono après la mort du boss ? (PARTIE_C2.bossAttendChrono) Pure. */
+export function bossAttendChronoC2() {
+  return PARTIE_C2.actif && PARTIE_C2.bossAttendChrono;
+}
+
+/** Forçage de l'Initiation (tests) : true / false, ou null (la méta décide). param = valeur de ?initiation (ou null). Pure. */
+export function forcerInitiationC2(param) {
+  if (param === 'faite') return true;
+  if (param === 'afaire') return false;
+  const f = PARTIE_C2.initiation.forcer;
+  return f === true || f === false ? f : null;
+}
+
+// G9 : boss. PV = base du rang × niveau du joueur à son arrivée (règle de VS : un joueur fort ne l'écrase pas, un faible
+// n'est pas bloqué). Les bases sont CALIBRÉES sur le joueur-robot « bon » (SR_BON_CARTES=c5), série invincible, pour les
+// durées de G9 (médiane pose → mort) : v5 25-35 s, v10 35-45, v15 45-55, v20 55-65, v25 60-75, v30 90-120 (mesures :
+// docs/refonte/mesures/c2-avant-apres.md). Le rang 1 garde les règles de C1 (attaques, annonces, dégâts × 0,33) sauf ses PV.
+// Un boss appelé hors vague de boss (debug, tests : spawnBoss à la vague 1) reste le boss complet du cahier (formule d'avant).
+export const BOSS_C2 = {
+  actif: true,
+  // Calibrage (28/11, docs/refonte/mesures/c2-avant-apres.md) : 1er essai 330 / 850 / 950 / 620 / 540 / 660 (« bon », 5 parties :
+  // 23 / 33 / 58 / 72 / 78 / 162 s) ; 2e essai 460 / 1 100 / 860 / 540 / 490 / 450 (6 parties) ; durées de chaque partie
+  // ramenées aux PV (durée ∝ PV), médiane des 11 parties → bases retenues. Dispersion forte d'une partie à l'autre (le
+  // « bon » à arme évoluée tue le boss de la vague 30 en 37 s, un autre en 180 s) : la médiane seule suit G9. Rang 1 : 460
+  // (« bon » ≈ 32 s) faisait mourir le débutant au boss de la vague 5 (atteint la vague 10 : 4 / 9 au lieu de 15 / 20 à C7) ;
+  // 360 (« bon » ≈ 25 s, bas de G9 ; débutant ≈ 33 s) : 7 / 10 sur les graines 1-10 (débutant, vague max 10). Rangs 5-6 :
+  // 590 / 505 (≈ 67 / 105 s) → le « bon » mortel meurt pendant ces combats (12 à 15 coups en 90-115 s) : bas de G9, 530 / 430.
+  pvParNiveau: [360, 960, 930, 790, 530, 430], // rangs 1 à 6 (vagues 5 … 30) ; au-delà : la dernière
+  niveauMin: 1,
+  // Dégâts du boss (frappe, ruée, obus, balayage, contact) aux vagues de boss 10 … 30, droite entre deux points, pente du
+  // dernier segment au-delà. Le rang 1 (vague 5) garde la formule d'avant × BOSS_INTRO.degats (C1). CALIBRÉS (robot) ;
+  // repère : la horde frappe × 0,6 / 0,9 / 1,2 / 1,5 / 1,8 (HORDE_C7.degats) ; avant C2 : × 2,24 / 3,11 / 4,10 / 5,23 / 6,50.
+  vaguesDegats: [10, 15, 20, 25, 30],
+  // Calibrage (28/11) : 1,2 / 1,6 / … → le « bon » meurt au boss de la vague 10 dans 3 parties sur 3 (4-5 coups de 22 PV
+  // pour 85-90 PV, combat de 40 s au lieu de 23) ; 0,75 / 1,0 / 1,3 / 1,6 / 1,9 → morts aux vagues 25, 26, 30 (boss, horde,
+  // boss) ; 0,75 / 1,0 / 1,2 / 1,35 / 1,5 → « bon » 1 victoire sur 6 (morts aux boss des vagues 10, 10, 30, 30) ;
+  // 0,6 / 0,9 / 1,1 / 1,25 / 1,4 → 1 sur 4 (morts aux boss 25, 25, 30 : 6 à 15 coups de 22-25 PV pour 110-140 PV max).
+  // Retenu : la horde jusqu'à la vague 15, puis × 1,0 (frappe 30, ruée 28 PV) : les combats de G9 durent 60-110 s.
+  degats: [0.6, 0.9, 1.0, 1.0, 1.0],
+  // Invocations du boss et drones-boucliers : PV et dégâts de la HORDE de la vague (HORDE_C7 : hordePvMul, hordeDegatsMul),
+  // au lieu de waveHpMul / waveDmgMul × bossPriseEnMain (un rôdeur invoqué à la vague 15 : 53 PV avant, 32 comme la horde).
+  // Drones-boucliers : BOSS.shieldDrones.hp × hordePvMul (avant : × bossHpMul × bossPriseEnMain, soit 1 061 PV en vague 15).
+  invocationsHorde: true,
+  // Boss de la vague 30. provisoire = true : le boss de rang 6 de bossMutations (celui du rang 4 + 2 crans : invocations,
+  // recharges), PV de pvParNiveau[5] (C2a). false (§ E6.C2b) : le boss final à 3 phases de BOSS_C2B.final (PV, attaques).
+  final: { provisoire: false },
+};
+
+/** Valeur de la table t (une par vague de V) à la vague n : droite entre deux points, pente du dernier segment au-delà. Pure. */
+export function courbeC2(V, t, n) {
+  const L = V.length;
+  if (n <= V[0]) return t[0];
+  for (let k = 1; k < L; k++) if (n <= V[k]) return t[k - 1] + ((t[k] - t[k - 1]) * (n - V[k - 1])) / (V[k] - V[k - 1]);
+  return t[L - 1] + ((t[L - 1] - t[L - 2]) * (n - V[L - 1])) / (V[L - 1] - V[L - 2]);
+}
+
+/** PV du boss arrivé à la vague n, joueur au niveau `niveau` : multiplicateur de BOSS.hp (enemies.spawn). Pure. */
+export function bossPvC2(n, niveau) {
+  const B = BOSS_C2;
+  if (!B.actif || !isBossWave(n)) return bossPvMul(n);
+  const r = bossRank(n);
+  const T = B.pvParNiveau;
+  const base = finalC2b(n) ? BOSS_C2B.final.pvParNiveau : T[(r < T.length ? r : T.length) - 1]; // § E6.C2b : boss final
+  const lv = niveau > B.niveauMin ? niveau : B.niveauMin;
+  return ((base * lv) / BOSS.hp) * bossR1(n, 0); // § E6.R1 : boss des rangs 1 à 4 (× 1 sinon)
+}
+
+/** Multiplicateur de dégâts du boss arrivé à la vague n (avant BOSS_INTRO.degats, appliqué par boss.js). Pure. */
+export function bossDegatsC2(n) {
+  const m = Math.max(1, n);
+  if (!BOSS_C2.actif || !isBossWave(n) || bossRank(n) <= 1) return waveDmgMul(m) * bossPriseEnMain(n, 'dmg') * bossR1(n, 1); // § E6.R1
+  return courbeC2(BOSS_C2.vaguesDegats, BOSS_C2.degats, n) * bossR1(n, 1); // § E6.R1 : boss des rangs 1 à 4 (× 1 sinon)
+}
+
+const invocHorde = () => BOSS_C2.actif && BOSS_C2.invocationsHorde;
+/** PV (multiplicateur) d'un robot invoqué par le boss pendant la vague w. Avant C2 : waveHpMul × bossPriseEnMain. Pure. */
+export function invocPvC2(w) {
+  return invocHorde() ? hordePvMul(w) : waveHpMul(w) * bossPriseEnMain(w, 'hp');
+}
+/** Dégâts (multiplicateur) d'un robot invoqué par le boss pendant la vague w. Pure. */
+export function invocDegatsC2(w) {
+  return invocHorde() ? hordeDegatsMul(w) : waveDmgMul(w) * bossPriseEnMain(w, 'dmg');
+}
+/** PV d'un drone-bouclier du boss de la vague w. Avant C2 : shieldDrones.hp × bossHpMul × bossPriseEnMain. Pure. */
+export function droneBouclierPvC2(w) {
+  const h = BOSS.shieldDrones.hp;
+  return invocHorde() ? h * hordePvMul(w) : h * bossHpMul(w) * bossPriseEnMain(w, 'hp');
+}
+/** Dégâts d'un drone-bouclier : null = ceux du boss (avant C2), sinon ceux de la horde de la vague w. Pure. */
+export function droneBouclierDegatsC2(w) {
+  return invocHorde() ? hordeDegatsMul(w) : null;
+}
+
+// G8 : respiration par palier de 5 vagues — multiplicateur de la population MINIMALE (minimum en vie de waves.js) selon
+// la place de la vague dans son palier. La 5e (boss) est déjà à × 0,3 par l'escorte de C1 (WAVES.boss.escortFraction,
+// qui réduit l'effectif nominal, donc aussi le minimum) : × 1 ici, pour ne pas la compter deux fois. Déferlante : la 1re
+// vague après un boss tient × 1,6 son minimum pendant les 15 premières secondes (comptées depuis son départ ; le répit
+// de la bascule, COMBAT_GUIDE.repit, en prend les premières). Plafond : WAVES.maxAlive (400, gardé). Événement garanti
+// à la 3e vague du palier : la règle « pas deux événements de suite sauf tirage » (eventForWave) est levée pour elle.
+export const RESPIRATION_C2 = {
+  actif: true,
+  // ⚑ Femz — G8 dit × 1 / 1,2 / 1,4 / 1 ; posé PAR-DESSUS une population minimale qui monte déjà (C7), il menait la vague 28
+  // à 175 robots en vie (le « bon » y mourait) : amplitude gardée, MOYENNE du palier ramenée à 1 (÷ 1,15), la respiration
+  // redistribue la densité au lieu de l'augmenter.
+  mul: [0.87, 1.04, 1.22, 0.87, 1.0], // 1re à 5e vague du palier
+  deferlante: { mul: 1.6, secondes: 15 },
+  // ⚑ Femz — mesuré (28/11) : appliquée dès la vague 1, la respiration fait mourir le débutant-robot à la vague 8 (× 1,4 :
+  // 55-62 robots en vie au lieu de 39, 21 à 35 coups reçus dans la vague ; 2 parties sur 9 atteignent la vague 10, contre
+  // 15 / 20 à C7). Elle commence donc à la vague `desVague` (paliers 3 et suivants) : les 10 premières vagues (l'Initiation)
+  // gardent la densité de C7. Multiplicateurs ET déferlante ; l'événement garanti, lui, vaut dès la vague 3.
+  desVague: 11,
+  evenementGaranti: 3, // place dans le palier (0 = aucun) ; C9a (événements A, B1, B3, C) le remplacera
+};
+/** Place de la vague n dans son palier de 5 : 1 … 5. Pure. */
+export function placePalierC2(n) {
+  return ((Math.max(1, n) - 1) % PALIERS_VAGUES.taille) + 1;
+}
+/** Multiplicateur de la population minimale de la vague n (G8). 1 si inactif. Pure. */
+export function respirationC2(n) {
+  if (!RESPIRATION_C2.actif || n < RESPIRATION_C2.desVague) return 1;
+  const m = RESPIRATION_C2.mul[placePalierC2(n) - 1];
+  return m > 0 ? m : 1;
+}
+/** La vague n commence-t-elle par une déferlante (1re vague après un boss) ? Pure. */
+export function deferlanteC2(n) {
+  return RESPIRATION_C2.actif && RESPIRATION_C2.deferlante.mul > 1 && n > 1 && n >= RESPIRATION_C2.desVague && isBossWave(n - 1);
+}
+/** La vague n a-t-elle un événement garanti (G8) ? Pure. */
+export function evenementGarantiC2(n) {
+  const g = RESPIRATION_C2.evenementGaranti;
+  return RESPIRATION_C2.actif && g > 0 && placePalierC2(n) === g && !isBossWave(n);
+}
+JOURNAL.textes.victoire = 'victoire'; // § E6.C2 : issue d'une partie gagnée au journal du playtest (src/journal.js)
+//#endregion e6:C2
+
+//#region e6:C8
+// =====================================================================================================================
+// REFONTE, CHANTIER C8 (ARCHITECTURE.md § E6.C8 ; docs/refonte-vs.md G7 « Calendrier ») : une nouveauté presque à chaque
+// vague jusqu'à la vague 29. Avant C8 : Foreuse, Poseur, Scanner, Diviseur sortaient aux vagues 21 à 24 ; tireurs v3 et drones
+// v3 aux vagues 18 et 19 ; 8 révisions. Après : les quatre robots de l'étape 3 avancés (6, 8, 12, 14), tireurs v3 et drones v3
+// déplacés (21, 22), 8 révisions neuves (vagues 18, 19, 23, 24, 26 à 29), vague 29 « tout le monde ». 10 types et 16
+// révisions avant la vague 30. Les rangs de boss 5 et le boss final ne sont pas ici (C2b).
+// La 8e révision neuve n'est pas dans le tableau de G7 (il en liste 7 pour « 8 révisions ») : RÉPARATEURS v3, en vague 29 —
+// ainsi chacun des six robots d'origine a une v2 et une v3, chacun des quatre robots de l'étape 3 une v2 (6 × 2 + 4 = 16, le
+// critère de C8). ⚑ Femz.
+// C8.actif = false rend l'avant : vagues de déblocage d'avant, révisions déplacées à leurs vagues d'avant, révisions neuves
+// jamais (vague Infinity), composition et textes d'avant. Lu à chaque appel (accesseurs) : SR_REGLAGES le change entre deux
+// parties. Aucun asset neuf : modèles, sons, décalques et effets existants.
+// =====================================================================================================================
+export const C8 = {
+  actif: true,
+  // G7 : vague de déblocage des quatre robots de l'étape 3 (avant : 21, 22, 23, 24 — § E3.D)
+  debloque: { foreuse: 6, poseur: 8, scanner: 12, diviseur: 14 },
+  // G7 : révisions existantes déplacées (avant : tireurs v3 en 18, drones v3 en 19)
+  deplacees: { obus: 21, flaque: 22 },
+  // G7 : vague « tout le monde » — chaque type débloqué a au moins `min` robots dans la composition (au lieu de
+  // WAVES.minAtUnlock = 4). Dès la vague 14, les 10 types sont déjà tous de chaque vague (minimum à 4).
+  toutLeMonde: { vague: 29, min: 6 },
+  // Poids de composition des quatre robots avancés : true = leur part suit la même courbe qu'avant C8 (base + perWave × (n −
+  // ancienne vague de déblocage), base ramenée d'autant ; négatif = 0) — avant leur ancienne vague, ils ne sont que le
+  // minimum de WAVES.minAtUnlock (4 dans l'effectif nominal de la vague) ; après, la composition d'avant. Mesuré (§ E6.C8) :
+  // à poids inchangés, les mines des poseurs (dès la vague 8) devenaient la 1re source de dégâts du « bon » robot.
+  poidsAvant: true,
+  // Vagues spéciales (Femz, 28/11 : « il en faut ») : sans C8, elles pouvaient tomber aux vagues 6, 8, 26 à 29 ; le
+  // calendrier de G7 ne laissait plus aucune vague libre (une vague de déblocage ou de révision n'était jamais spéciale).
+  // Règle : une vague de RÉVISION dont la mise à jour est la SEULE nouveauté (aucun déblocage) et touche un type qui peut
+  // faire une vague spéciale (ENEMIES.types[].specialWaveEligible : rôdeur, drone, kamikaze) peut être spéciale — mêmes
+  // tirages et même chance que les autres (WAVES.special) ; son type unique est alors le robot révisé : toute la vague
+  // montre la nouveauté. Vagues possibles : 13 (rôdeurs v2), 22 (drones v3), 26 (rôdeurs v3), 28 (kamikazes v3). Une
+  // vague de déblocage n'est jamais spéciale (le robot neuf doit sortir). false = aucune vague spéciale possible.
+  speciales: true,
+  // Défaut du jeu corrigé (mesuré, § E6.C8) : une foreuse SOUS TERRE (de l'enfouissement à sa sortie) n'est plus dans la
+  // grille des cibles (src/grid.js, comme un robot en veille) — ni visée ni touchée par les armes. Avant, elle restait la
+  // cible la plus proche pendant son trajet sous terre et sous le cercle (au pied du héros) : les armes à visée tiraient
+  // sur une cible invisible. true = corrigé ; false = l'avant. Lu à chaque image, indépendant de `actif` (le défaut
+  // existait avant C8, la foreuse sortait seulement plus tard).
+  enfouieHorsCible: true,
+  // Levier « débutant » (Femz, 28/11 : « ça me va », au choix de l'agent ; vagues de déblocage de G7 inchangées). Mesuré
+  // (§ E6.C8) : une fois la foreuse corrigée (enfouieHorsCible), elle sort vraiment de terre ; le débutant atteignait la
+  // vague 10 moins souvent. De sa vague de déblocage à la vague `jusqua`, elle n'a que `min` robots garantis par vague
+  // (au lieu de WAVES.minAtUnlock = 4 ; ses poids d'avant C8 la laissent à ce minimum jusqu'à la vague 21) : elle est
+  // vue à sa vague, en moins grand nombre. Lu par compose (waves.js) via minTypeC8.
+  debutForeuse: { jusqua: 17, min: 2 },
+  // Révisions neuves (vague où elles arrivent) — réglages dans ENEMIES.revisions (même entrée, clé ci-dessous)
+  vagues: { eclats: 18, lancer: 19, redeploie: 23, scission: 24, rebond: 26, onde: 27, relais: 28, relance: 29 },
+};
+{
+  const T = ENEMIES.types;
+  const R = ENEMIES.revisions;
+  // Vagues de déblocage : accesseurs lus à chaque appel (composition, vagues spéciales, porteuses de waves.js)
+  const AVANT = {};
+  for (const key of Object.keys(C8.debloque)) {
+    const t = T.find((x) => x.key === key);
+    AVANT[key] = t.unlockWave;
+    Object.defineProperty(t, 'unlockWave', {
+      get: () => (C8.actif ? C8.debloque[key] : AVANT[key]),
+      set: (v) => {
+        if (C8.actif) C8.debloque[key] = v;
+        else AVANT[key] = v;
+      },
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  // Poids : accesseur (lu une fois par vague par compose) ; objets préparés ici, aucun objet créé à la lecture
+  for (const key of Object.keys(C8.debloque)) {
+    const t = T.find((x) => x.key === key);
+    const W = t.weight;
+    const decale = { base: W.base, perWave: W.perWave, maxShare: W.maxShare };
+    Object.defineProperty(t, 'weight', {
+      get: () => {
+        if (!C8.actif || !C8.poidsAvant) return W;
+        decale.base = W.base - W.perWave * (AVANT[key] - C8.debloque[key]);
+        decale.perWave = W.perWave;
+        decale.maxShare = W.maxShare;
+        return decale;
+      },
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  // Révisions déplacées
+  for (const key of Object.keys(C8.deplacees)) {
+    const r = R.find((x) => x.key === key);
+    let avant = r.wave;
+    Object.defineProperty(r, 'wave', {
+      get: () => (C8.actif ? C8.deplacees[key] : avant),
+      set: (v) => {
+        if (C8.actif) C8.deplacees[key] = v;
+        else avant = v;
+      },
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  // Révisions neuves : `wave` = C8.vagues[key] si actif, sinon Infinity (jamais). Chacune change un COMPORTEMENT ; elle est
+  // annoncée comme les autres (bannière « MISE À JOUR DÉTECTÉE : <label> » + une ligne `effet`), et les yeux du type
+  // brillent plus fort (ENEMIES.revisionEyes / DANGERS_GUIDE.yeux.gain, uniforme du type : rien de neuf). Dégâts × E.mul.
+  const neuve = (o) => {
+    const key = o.key;
+    Object.defineProperty(o, 'wave', {
+      get: () => (C8.actif ? C8.vagues[key] : Infinity),
+      set: (v) => {
+        C8.vagues[key] = v;
+      },
+      enumerable: true,
+      configurable: true,
+    });
+    R.push(o);
+  };
+  // Foreuses v2 : à sa sortie du sol, elle projette `shots` éclats en couronne (tirs ennemis existants : tête rouge, traînée),
+  // vitesse `speed` m/s, rayon `radius` m, `dmg` × E.mul, durée `life` s ; la couronne part d'un angle tiré au hasard.
+  neuve({ type: ENEMY.FOREUSE, version: 2, key: 'eclats', label: 'FOREUSES v2.0', effet: 'Les foreuses projettent des éclats tout autour en sortant du sol.', shots: 8, speed: 6.5, radius: 0.3, dmg: 8, life: 1.6, start: 0.6 }); // start : m du centre où naissent les éclats
+  // Poseurs v2 : à moins de `portee` m du joueur, la mine est LANCÉE à ses pieds (là où il se tient) au lieu d'être posée
+  // derrière le poseur ; une mine toutes les `every` s ; anneau de poussière à l'arrivée (fx.spawnRing). Au-delà : comme v1.
+  // Mesuré (§ E6.C8) : à une mine lancée toutes les 3,4 s, à 10 m, les mines faisaient × 2,3 de dégâts au « bon » robot
+  // (123 PV par partie au lieu de 54) et il arrivait au boss final avec moitié moins de PV ; d'où 7 s et 8 m.
+  // `degatsRobots` (Femz, 28/11) : une mine LANCÉE ne blesse aucun robot (une mine posée v1 : E3_ROBOTS.poseur.robotDmg).
+  neuve({ type: ENEMY.POSEUR, version: 2, key: 'lancer', label: 'POSEURS v2.0', effet: 'Les poseurs lancent leurs mines à vos pieds.', portee: 8, every: 7, degatsRobots: 0 });
+  // Scanners v2 : après chaque balayage, il décolle (`decolle` s, montée jusqu'à E3_ROBOTS.scanner.fallHeight) puis retombe
+  // près du joueur (même chute annoncée que son arrivée : repère au sol, écrasement) — il ne reste plus planté loin du combat.
+  neuve({ type: ENEMY.SCANNER, version: 2, key: 'redeploie', label: 'SCANNERS v2.0', effet: 'Après chaque balayage, les scanners décollent et retombent près de vous.', decolle: 0.6 });
+  // Diviseurs v2 : à `seuil` × ses PV max, il lâche `enfants` petits rôdeurs (la génération 2, qui ne se scindent plus) et
+  // rapetisse (taille et rayon × E3_ROBOTS.diviseur.gens[0].scale) ; à sa mort, il se scinde comme avant.
+  neuve({ type: ENEMY.DIVISEUR, version: 2, key: 'scission', label: 'DIVISEURS v2.0', effet: 'Les diviseurs lâchent des petits rôdeurs dès qu’ils sont à moitié détruits.', seuil: 0.5, enfants: 3 });
+  // Rôdeurs v3 : à la fin d'un bond, il en enchaîne `rebonds` autres (même accroupi, même trait au sol, même saut, vers le
+  // joueur à cet instant) avant sa recharge.
+  neuve({ type: ENEMY.RODEUR, version: 3, key: 'rebond', label: 'RÔDEURS v3.0', effet: 'Les rôdeurs enchaînent deux bonds.', rebonds: 1 });
+  // Blindés v3 : à la fin de sa charge, il frappe le sol — cercle annoncé de rayon `radius` m centré sur lui, qui se remplit
+  // en `annonce` s (HAZ.STRIKE, le décalque des obus), puis onde qui ne blesse que le joueur (`dmg` × E.mul).
+  neuve({ type: ENEMY.BLINDE, version: 3, key: 'onde', label: 'BLINDÉS v3.0', effet: 'Les blindés frappent le sol à la fin de leur charge : sortez du cercle.', radius: 3, annonce: 0.7, dmg: 14 });
+  // Kamikazes v3 : détruit (par le joueur, hors mèche arrivée à son terme), il explose quand même — cercle annoncé de rayon
+  // `radius` m (HAZ.STRIKE) en `annonce` s, dégâts au joueur = explode.playerDmg × dmgMul × E.mul. Seulement à moins de
+  // `portee` m du joueur (à l'écran) ; au plus `max` cercles de robots à la fois (tous HAZ.STRIKE comptés).
+  neuve({ type: ENEMY.KAMIKAZE, version: 3, key: 'relais', label: 'KAMIKAZES v3.0', effet: 'Un kamikaze détruit explose quand même : sortez du cercle.', radius: 2.6, annonce: 0.8, dmgMul: 0.6, portee: 12, max: 10 });
+  // Réparateurs v3 : un robot détruit à moins de heal.radius m d'un réparateur dont la recharge est prête (`every` s) est
+  // relancé sur place une fois : même type, `pv` × ses PV max, sans butin (EFLAG.NO_LOOT) ; le réparateur s'allume, anneau
+  // vert et son du réveil (SFX.REVEIL). Garde la bulle de la v2. Types relancés : `types` (ni boss, ni élite, ni robot
+  // d'événement, ni mini-rôdeur, ni robot déjà relancé).
+  neuve({ type: ENEMY.REPARATEUR, version: 3, key: 'relance', label: 'RÉPARATEURS v3.0', effet: 'Les réparateurs relancent une fois les robots détruits près d’eux.', every: 3, pv: 0.5, types: [ENEMY.RODEUR, ENEMY.DRONE, ENEMY.TIREUR, ENEMY.BLINDE, ENEMY.FOREUSE, ENEMY.POSEUR], anneau: 1.2 }); // anneau : rayon (m) de l'anneau vert
+  // Tri par vague (règle de la table ; lu par clé partout, l'ordre ne change rien d'autre)
+  R.sort((a, b) => a.wave - b.wave);
+  // Collection (fenêtre de détail) : ce que fait chaque robot et quand il change, aux vagues de C8 (textes d'avant si inactif)
+  const v = (k) => C8.vagues[k];
+  const d = C8.debloque;
+  const P = C8.deplacees;
+  const DESC_C8 = {
+    rodeur: `Marche droit sur l’agent, en meute. À partir de la vague 13, il bondit sur l’agent quand il s’en approche. À partir de la vague ${v('rebond')}, il enchaîne deux bonds.`,
+    drone: `Le plus rapide de la bande, mais il casse vite. À partir de la vague 12, ils arrivent en groupe et foncent sur l’agent en piqué. À partir de la vague ${P.flaque}, ils laissent en mourant une flaque électrique.`,
+    tireur: `Garde ses distances et tire sur l’agent ; il recule si on lui fonce dessus. À partir de la vague 11, il tire 3 balles en éventail. À partir de la vague ${P.obus}, il lance aussi des obus : un cercle au sol montre où ils tombent.`,
+    kamikaze: `Court vers l’agent et explose. À partir de la vague 14, son explosion fait aussi exploser les kamikazes voisins. À partir de la vague ${v('relais')}, il explose même quand il est détruit.`,
+    blinde: `Lent, très résistant, et il tourne lentement : mieux vaut passer par le côté. À partir de la vague 16, il fonce droit devant après un trait d’avertissement au sol. À partir de la vague ${v('onde')}, il frappe le sol à la fin de sa charge.`,
+    reparateur: `Reste derrière la meute et soigne les robots autour de lui. À partir de la vague 17, il les protège plutôt d’une bulle qui absorbe les dégâts. À partir de la vague ${v('relance')}, il relance une fois les robots détruits près de lui.`,
+    foreuse: `Passe sous le sol et ressort là où se trouvait l’agent. Un cercle au sol annonce sa sortie. Apparaît à partir de la vague ${d.foreuse}. À partir de la vague ${v('eclats')}, elle projette des éclats en sortant.`,
+    poseur: `Garde ses distances et sème des mines sur son passage. Apparaît à partir de la vague ${d.poseur}. À partir de la vague ${v('lancer')}, il lance ses mines aux pieds de l’agent.`,
+    scanner: `Ne bouge jamais, mais son laser balaie la zone : il faut sortir de sa ligne. Apparaît à partir de la vague ${d.scanner}. À partir de la vague ${v('redeploie')}, il se redéploie près de l’agent après chaque balayage.`,
+    diviseur: `Détruit, il se coupe en petits rôdeurs. Apparaît à partir de la vague ${d.diviseur}. À partir de la vague ${v('scission')}, il en lâche déjà à moitié détruit.`,
+  };
+  for (const t of T) {
+    const neuf = DESC_C8[t.key];
+    if (!neuf) continue;
+    let avant = t.desc;
+    Object.defineProperty(t, 'desc', {
+      get: () => (C8.actif ? neuf : avant),
+      set: (s) => {
+        avant = s;
+      },
+      enumerable: true,
+      configurable: true,
+    });
+  }
+}
+
+/**
+ * Vague spéciale de C8 (C8.speciales) : type unique imposé à la vague n si elle peut être spéciale par sa révision (seule
+ * nouveauté de la vague, sur un type specialWaveEligible), sinon −1. Pure, sans allocation (lue une fois par vague).
+ */
+export function specialeRevisionC8(n) {
+  if (!C8.actif || !C8.speciales) return -1;
+  const T = ENEMIES.types;
+  for (let k = 0; k < T.length; k++) if (T[k].id !== ENEMY.BOSS && T[k].unlockWave === n) return -1;
+  const R = ENEMIES.revisions;
+  let r = null;
+  for (let k = 0; k < R.length; k++) {
+    if (R[k].wave !== n) continue;
+    if (r !== null) return -1; // deux révisions à la même vague : deux nouveautés
+    r = R[k];
+  }
+  return r !== null && T[r.type].specialWaveEligible ? r.type : -1;
+}
+
+/** Minimum garanti du type t à la vague n, M = minimum commun (minParTypeC8) : levier C8.debutForeuse. Pure. */
+export function minTypeC8(n, t, M) {
+  const D = C8.debutForeuse;
+  if (!C8.actif || t !== ENEMY.FOREUSE || n > D.jusqua) return M;
+  return D.min < M ? D.min : M;
+}
+
+/** Minimum de robots par type débloqué dans la composition de la vague n (G7 « tout le monde » à la vague 29). Pure. */
+export function minParTypeC8(n) {
+  const M = WAVES.minAtUnlock;
+  if (!C8.actif || n !== C8.toutLeMonde.vague) return M;
+  return C8.toutLeMonde.min > M ? C8.toutLeMonde.min : M;
+}
+//#endregion e6:C8
+//#region e6:C12
+// =====================================================================================================================
+// REFONTE, CHANTIER C12 (ARCHITECTURE.md § E6.C12 ; docs/refonte-vs.md G15, G18, § 7 « ≥ 1 déblocage ou achat à chacune
+// des 5 premières parties »). Avant C12 : 21 succès (§ E4.A), dont la moitié mettait du contenu EN VENTE au Noyau
+// (filet de C11 : BOUTIQUE_C11.contenuEnVente vrai) ; outils des cartes, Ascension, Survoltage verrouillés ou éteints
+// faute de succès ; le terminal et tout le contenu « de départ » dès la 1re partie. Après : chaque succès DÉBLOQUE une
+// chose (G15) — un contenu, un outil des cartes, une mécanique, une forme d'Ascension —, le contenu sort de la boutique
+// (ce qui a été acheté reste à vous), le départ est plus petit (6 éléments de plus verrouillés), le terminal n'apparaît
+// qu'à la 2e partie (G18), et une fenêtre d'une ligne par déblocage dit ce qu'il fait au début de la partie suivante.
+// Code : src/defis.js (conditions nouvelles), src/meta.js (région e6:C12 : cleDebloquee, migration, fenêtres à montrer,
+// mécaniques révélées), src/ui.js + src/ui-pile.css (fenêtres de déblocage), une ligne de main.js (terminal utilisé).
+// `actif: false` (ou window.__SR_C12 = false posé avant les scripts, pour les tests) rend le comportement d'avant :
+// 21 succès d'avant C12, contenu en vente, Ascension débloquée, Survoltage éteint, terminal dès la 1re partie, pas de
+// fenêtre. Lu au chargement (structure des succès) et à chaque partie (mécaniques révélées).
+// Seuils SUPPOSÉS (premier réglage, mesuré par le joueur-robot sur les 5 premières parties : § E6.C12, mesure) ; ⚑ Femz.
+// =====================================================================================================================
+/** Conditions ajoutées par C12 (DEFI_COND est gelé : codes à la suite, testés par defis.value). */
+export const DEFI_COND_C12 = Object.freeze({
+  TEMPS: 16, // secondes de jeu de la partie (run.time) ≥ n
+  NIVEAU: 17, // niveau du héros ≥ n
+  BONUS_SOL: 18, // bonus au sol ramassés dans la partie ≥ n
+  ARME_NIVEAU: 19, // niveau écrit (1 à 8, § E6.C4) de la meilleure arme ≥ n
+  PASSIFS: 20, // places de passifs occupées (§ E6.C5 : objets et bonus) ≥ n
+  PASSIF_NIVEAU: 21, // niveau du passif le plus monté (objet ou bonus) ≥ n
+  SANS_COUP: 22, // fin de vague : aucun coup reçu pendant la vague (vague ≥ arg) ; finVague
+  TERMINAUX: 23, // terminaux utilisés, toutes parties (stats.terminaux + partie) ≥ n
+  VICTOIRE: 24, // écran de victoire : arg 1 = Initiation, 2 = partie complète
+  DASHS: 25, // dashs partis dans la partie ≥ n
+  VAGUES_TOTAL: 26, // vagues terminées, toutes parties (stats.vagues + partie) ≥ n
+  PARTIES_TOTAL: 27, // parties déjà terminées (stats.parties, lu au départ) ≥ n : réussi dès le début de la partie n + 1
+});
+export const SUCCES_C12 = {
+  actif: !(typeof globalThis !== 'undefined' && globalThis.__SR_C12 === false),
+  // ⚑ Femz (réversible en une ligne) : le contenu sort de la boutique de C11 (filet « jusqu'à C12 »). Ce qui a été ACHETÉ
+  // reste débloqué (décision de Femz du 28/11, migration de C11) ; un succès réussi qui avait mis une chose EN VENTE la
+  // donne (migration ci-dessous).
+  contenuEnVente: false,
+  // Départ plus petit (Femz, 23/11 : « succès qui débloquent du contenu ; départ plus petit ») : verrouillés EN PLUS de
+  // META.verrous (§ E4.A.2), chacun rendu par un succès de la 1re partie (G15). Les arsenaux de 6 armes (§ E3.N) passent
+  // à 3 armes au départ + 1 au niveau 5 (G15 « niveau 5 → la 8e arme », lu ici « la 4e arme » tant que C16 n'a pas ses
+  // 10 armes par agent).
+  // Coque réactive, Surchauffe, Bobine Tesla : rendus par les jalons de parties jouées (mesures du 28/11 : sans jalon, 2
+  // joueurs sur 20 n'avaient ni déblocage ni achat à leur 4e ou 5e partie ; avec des jalons de vagues au total, 3 sur 20 —
+  // les succès de G15 tombent presque tous aux parties 1 et 2, et une partie courte rapporte trop peu pour un achat).
+  verrous: { arme: ['rockets', 'mines', 'boomerang'], objet: ['shrapnel', 'magnet', 'virus', 'reactive', 'burn', 'tesla'] },
+  // G18 : le terminal apparaît « dès la 2e partie » (parties terminées au moins `terminalDesPartie`).
+  terminalDesPartie: 1,
+  // ⚑ Femz : « Finir une vague sans être touché » compte à partir de cette vague (vagues 1 et 2 : 30-35 s, trop faciles).
+  sansCoupDesVague: 3,
+  // Récompenses des succès existants (✱ de G15 : la clé du succès ne change pas). Avant C12 : DEFIS.avantC12 (tests).
+  recablage: {
+    vague3: { reward: 'outil:relancer', sorte: DEFI_RECOMP.DEBLOQUE }, // révélait evo:canon-chiffre
+    kills2000: { reward: 'evo:canon-chiffre', sorte: DEFI_RECOMP.REVELE }, // mettait la Sauvegarde en vente (C10b) ; absent de G15
+    coffres10: { reward: 'fusion:reaction', sorte: DEFI_RECOMP.REVELE }, // débloquait le Drone (G15 : Jackpot) ; absent de G15
+    blindes100: { reward: 'arme:pool', sorte: DEFI_RECOMP.DEBLOQUE }, // mettait la Nappe en vente
+    armes4: { reward: 'evo:nuage-frag', sorte: DEFI_RECOMP.REVELE }, // mettait les Fumigènes en vente (G15 : 3 évolutions) ; absent de G15
+    pvbas30: { reward: 'objet:berserk', sorte: DEFI_RECOMP.DEBLOQUE }, // mettait le Berserk en vente
+    objets6: { reward: 'outil:bannir', sorte: DEFI_RECOMP.DEBLOQUE, cond: DEFI_COND_C12.PASSIFS, texte: 'Remplir vos 6 places de passifs' }, // 6 objets → Condensateur en vente
+    jackpot: { reward: 'objet:drone', sorte: DEFI_RECOMP.DEBLOQUE }, // mettait la Puce de chance en vente
+    fragments1500: { reward: 'arme:ricochet', sorte: DEFI_RECOMP.DEBLOQUE }, // mettait PUISSANCE DE CALCUL en vente
+    elites50: { reward: 'objet:capacitor', sorte: DEFI_RECOMP.DEBLOQUE }, // révélait evo:lance-prisme
+    kamikazes200: { reward: 'objet:detonator', sorte: DEFI_RECOMP.DEBLOQUE }, // révélait fusion:reaction
+    evolutions3: { reward: 'arme:smoke', sorte: DEFI_RECOMP.DEBLOQUE }, // révélait evo:nuage-frag
+    blasterSeul8: { reward: 'arme:rail', sorte: DEFI_RECOMP.DEBLOQUE }, // révélait fusion:restauration
+  },
+  // Les succès nouveaux (G15), à la suite des 21 (les index des 21 ne bougent pas : sauvegardes, hub). Champs : ceux de
+  // DEFIS.list (§ E4.A.2).
+  liste: [
+    { key: 'temps60', name: 'Première minute', cond: DEFI_COND_C12.TEMPS, n: 60, arg: -1, agent: -1, cumul: false, reward: 'objet:shrapnel', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Tenir 1 minute dans une partie' },
+    { key: 'niveau5', name: 'Montée en charge', cond: DEFI_COND_C12.NIVEAU, n: 5, arg: -1, agent: AGENT.ECLAIREUR, cumul: false, reward: 'arme:rockets', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Atteindre le niveau 5 avec l’Éclaireur' },
+    { key: 'niveau5Bastion', name: 'Chantier ouvert', cond: DEFI_COND_C12.NIVEAU, n: 5, arg: -1, agent: AGENT.BASTION, cumul: false, reward: 'arme:mines', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Atteindre le niveau 5 avec le Bastion' },
+    { key: 'niveau5Shinobi', name: 'Premier pas furtif', cond: DEFI_COND_C12.NIVEAU, n: 5, arg: -1, agent: AGENT.SHINOBI, cumul: false, reward: 'arme:boomerang', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Atteindre le niveau 5 avec le Shinobi' },
+    { key: 'coffre1', name: 'Première cache', cond: DEFI_COND.COFFRES, n: 1, arg: -1, agent: -1, cumul: true, reward: 'objet:magnet', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Ouvrir un coffre' },
+    { key: 'elite1', name: 'Porteur abattu', cond: DEFI_COND.ELITES, n: 1, arg: -1, agent: -1, cumul: true, reward: 'objet:virus', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Détruire une élite' },
+    { key: 'bonusSol', name: 'Coup de pouce', cond: DEFI_COND_C12.BONUS_SOL, n: 1, arg: -1, agent: -1, cumul: false, reward: 'util:turbo', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Ramasser un bonus au sol' },
+    { key: 'initiation', name: 'Initiation réussie', cond: DEFI_COND_C12.VICTOIRE, n: 1, arg: 1, agent: -1, cumul: false, reward: 'partie:complete', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Gagner l’Initiation (vague 10)' },
+    { key: 'arme4', name: 'Montée en puissance', cond: DEFI_COND_C12.ARME_NIVEAU, n: 4, arg: -1, agent: -1, cumul: false, reward: 'util:compute', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Monter une arme au niveau 4' },
+    { key: 'arme8', name: 'Pleine puissance', cond: DEFI_COND_C12.ARME_NIVEAU, n: 8, arg: -1, agent: -1, cumul: false, reward: 'mecanique:survoltage', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Monter une arme au niveau 8' },
+    { key: 'evolution1', name: 'Première évolution', cond: DEFI_COND.EVOLUTIONS, n: 1, arg: -1, agent: -1, cumul: true, reward: 'mecanique:fusions', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Faire évoluer une arme' },
+    { key: 'armes6', name: 'Arsenal complet', cond: DEFI_COND.ARMES_EN_MAIN, n: 6, arg: -1, agent: -1, cumul: false, reward: 'outil:passer', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Tenir 6 armes en même temps' },
+    { key: 'carte3', name: 'Valeur sûre', cond: DEFI_COND_C12.PASSIF_NIVEAU, n: 3, arg: -1, agent: -1, cumul: false, reward: 'outil:verrouiller', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Prendre 3 fois le même passif (niveau 3)' },
+    { key: 'sansCoup', name: 'Intouchable', cond: DEFI_COND_C12.SANS_COUP, n: 1, arg: 3, agent: -1, cumul: false, finVague: true, reward: 'objet:save', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Finir une vague sans être touché (dès la vague 3)' },
+    { key: 'terminal3', name: 'Client régulier', cond: DEFI_COND_C12.TERMINAUX, n: 3, arg: -1, agent: -1, cumul: true, reward: 'objet:luck', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Utiliser le terminal 3 fois, toutes parties confondues' },
+    { key: 'ascEclaireur', name: 'Pilote d’essai', cond: DEFI_COND_C12.DASHS, n: 25, arg: -1, agent: AGENT.ECLAIREUR, cumul: false, reward: 'ascension:eclaireur', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Faire 25 dashs dans une partie (Éclaireur)' },
+    { key: 'ascBastion', name: 'Casse-blindés', cond: DEFI_COND.KILLS_TYPE, n: 30, arg: ENEMY.BLINDE, agent: AGENT.BASTION, cumul: false, reward: 'ascension:bastion', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Détruire 30 blindés dans une partie (Bastion)' },
+    { key: 'ascShinobi', name: 'Chasseur de primes', cond: DEFI_COND.ELITES, n: 4, arg: -1, agent: AGENT.SHINOBI, cumul: false, reward: 'ascension:shinobi', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Détruire 4 élites dans une partie (Shinobi)' },
+    // Jalons de parties (pas dans G15, ⚑) : un déblocage au début des parties 3, 4 et 5, quand les succès de la 1re partie
+    // sont faits et qu'une partie courte ne paie pas un rang de la Boutique (clés gardées de la version « vagues au total »).
+    { key: 'vagues25', name: 'Habitué', cond: DEFI_COND_C12.PARTIES_TOTAL, n: 2, arg: -1, agent: -1, cumul: true, reward: 'objet:reactive', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Terminer 2 parties' },
+    { key: 'vagues40', name: 'Vétéran du noyau', cond: DEFI_COND_C12.PARTIES_TOTAL, n: 3, arg: -1, agent: -1, cumul: true, reward: 'objet:burn', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Terminer 3 parties' },
+    { key: 'vagues60', name: 'Pilier du noyau', cond: DEFI_COND_C12.PARTIES_TOTAL, n: 4, arg: -1, agent: -1, cumul: true, reward: 'objet:tesla', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Terminer 4 parties' },
+    { key: 'victoire', name: 'Protocole accompli', cond: DEFI_COND_C12.VICTOIRE, n: 1, arg: 2, agent: -1, cumul: false, reward: 'victoire:partie', sorte: DEFI_RECOMP.DEBLOQUE, texte: 'Gagner une partie complète (vague 30)' },
+  ],
+  // Nom affiché des récompenses qui ne sont pas du contenu (defis.rewardName). L'Ascension prend le nom de sa forme.
+  noms: {
+    'outil:relancer': 'Relancer', 'outil:passer': 'Passer', 'outil:bannir': 'Bannir', 'outil:verrouiller': 'Verrouiller',
+    'mecanique:survoltage': 'Survoltage', 'mecanique:fusions': 'Fusions', 'partie:complete': 'Partie complète',
+    'victoire:partie': 'Résurrection',
+  },
+  // G18 : « une fenêtre d'une ligne par déblocage, qui dit ce que ça fait » — montrée au début de la partie SUIVANTE (le
+  // déblocage y prend effet), en haut à gauche, sous le bloc de la vague ; une ligne par chose, `max` à la fois, chacune
+  // `secondes` s (temps réel, sans compter les écrans de choix). Une fois par chose et par profil (meta : data.revele).
+  // Jamais en ?debug sans demande (comme les consignes, § E5.L).
+  fenetres: {
+    actif: true,
+    secondes: 7,
+    max: 2,
+    parPartie: 4, // ⚑ les suivantes attendent la partie d'après (une 1re partie peut en débloquer une dizaine)
+    ecartS: 0.35, // s entre deux fenêtres qui entrent ensemble
+    fonduS: 0.3,
+    kicker: 'DÉBLOQUÉ',
+    // Le « ce que ça fait » de chaque chose débloquée par un succès (une ligne, après « Nom : »).
+    lignes: {
+      'agent:bastion': 'un agent lourd qui encaisse, puis rend les coups.',
+      'agent:shinobi': 'un agent rapide et fragile, précis de près.',
+      'arme:rockets': 'tire des roquettes qui explosent sur les groupes de robots.',
+      'arme:mines': 'pose des mines qui sautent quand un robot approche.',
+      'arme:boomerang': 'traverse les robots, puis revient les frapper.',
+      'arme:rail': 'tire un rayon qui traverse toute une ligne de robots.',
+      'arme:ricochet': 'tire une balle qui rebondit d’un robot à l’autre.',
+      'arme:pool': 'laisse des flaques qui rongent les robots qui passent.',
+      'arme:smoke': 'crée un nuage qui ralentit ; tout coup y est critique.',
+      'arme:katana': 'frappe d’un grand coup de sabre aux critiques énormes.',
+      'arme:cannon': 'pose un canon lourd, aux tirs lents mais très puissants.',
+      'objet:shrapnel': 'fait éclater les robots détruits sur leurs voisins.',
+      'objet:magnet': 'augmente la valeur des fragments pour le marchand.',
+      'objet:virus': 'infecte les robots touchés, qui perdent des PV 4 s.',
+      'objet:reactive': 'lâche une onde qui repousse les robots à chaque coup reçu.',
+      'objet:burn': 'enflamme parfois le robot touché ; le feu se propage.',
+      'objet:tesla': 'lance parfois un éclair en chaîne depuis le robot touché.',
+      'objet:save': 'annule un coup mortel, une fois par vague.',
+      'objet:luck': 'monte parfois d’une rareté les lots des coffres.',
+      'objet:berserk': 'accélère toutes les armes à mesure que les PV baissent.',
+      'objet:drone': 'ajoute un drone allié qui suit l’agent et tire avec lui.',
+      'objet:capacitor': 'charge à chaque robot détruit une impulsion sur tout l’écran.',
+      'objet:detonator': 'fait exploser la cible d’un coup critique.',
+      'util:turbo': 'rend l’agent plus rapide et plus fort 10 s (bonus au sol).',
+      'util:compute': 'rapporte un fragment par coup pendant 10 s (bonus au sol).',
+      'outil:relancer': 'tire d’autres cartes de niveau ; en vente à la Boutique.',
+      'outil:passer': 'refuse les cartes de niveau contre de l’XP ; à la Boutique.',
+      'outil:bannir': 'retire une carte de niveau pour la partie ; à la Boutique.',
+      'outil:verrouiller': 'garde une carte pour le tirage suivant ; à la Boutique.',
+      'mecanique:survoltage': 'laisse le marchand monter encore les dégâts au niveau 8.',
+      'mecanique:fusions': 'fusionne deux passifs au niveau 5 au coffre suivant.',
+      'ascension:eclaireur': '8 dashs sans être touché, puis cadence × 2.',
+      'ascension:bastion': '10 ferrailles de blindés, puis tourelles × 2.',
+      'ascension:shinobi': 'l’élite marquée détruite, puis critiques de près.',
+      'partie:complete': '30 vagues, un boss toutes les 5, un boss final.',
+      'victoire:partie': 'ressuscite l’agent une fois par partie quand il tombe.',
+      'skin:shinobi:ombre': 'un nouveau skin pour le Shinobi, à l’écran Agents.',
+    },
+  },
+  // Vignette de la condition (onglet Succès du Noyau, SUCCES_UI.vignettes) : ids d'icônes existants.
+  vignettes: {
+    temps60: 'sr-i-horloge', niveau5: 'sr-w0', niveau5Bastion: 'sr-w8', niveau5Shinobi: 'sr-w7', coffre1: 'sr-i-cache',
+    elite1: 'sr-b-crit', bonusSol: 'sr-u-turbo', initiation: 'robot:6', arme4: 'sr-b-damage', arme8: 'sr-b-damage',
+    evolution1: 'sr-e0', armes6: 'sr-w0', carte3: 'sr-b-default', sansCoup: 'sr-b-armor', terminal3: 'sr-i-pixel',
+    ascEclaireur: 'sr-b-dashCd', ascBastion: 'robot:4', ascShinobi: 'sr-b-crit', victoire: 'sr-i-trophee',
+    vagues25: 'sr-i-sablier', vagues40: 'sr-i-sablier', vagues60: 'sr-i-sablier',
+  },
+  // Migration d'une sauvegarde (meta.js, région e6:C12) : une fois par version.
+  migration: { version: 1 },
+};
+/** § E6.C12 : mécaniques révélées pour la partie (meta.applyToRun) — lues par les accesseurs ci-dessous (jamais par image). */
+export const REVELE_C12 = new Uint8Array(2);
+export const R12_TERMINAL = 0; // 1 : le terminal se pose (G18 : dès la 2e partie)
+export const R12_SURVOLTAGE = 1; // 1 : Survoltage au coffre et au marchand (succès « Pleine puissance »)
+REVELE_C12[R12_TERMINAL] = 1;
+if (SUCCES_C12.actif) {
+  // 1. Récompenses des succès existants (G15), puis les succès nouveaux à la suite.
+  DEFIS.avantC12 = {};
+  for (const D of DEFIS.list) DEFIS.avantC12[D.key] = { reward: D.reward, sorte: D.sorte, cond: D.cond, texte: D.texte };
+  for (const D of DEFIS.list) {
+    const R = SUCCES_C12.recablage[D.key];
+    if (!R) continue;
+    D.reward = R.reward;
+    D.sorte = R.sorte;
+    if (R.cond !== undefined) D.cond = R.cond;
+    if (R.texte !== undefined) D.texte = R.texte;
+  }
+  for (const D of SUCCES_C12.liste) DEFIS.list.push(D);
+  DEFI_COUNT = DEFIS.list.length;
+  if (DEFI_COUNT >= TOAST_SAUVE.SAUVE) throw new Error('DEFIS : les index des succès doivent rester sous ceux des notifications fixes (ui.js)');
+  // 2. Départ plus petit : verrous ajoutés à META.verrous (lus par meta.js à son import).
+  for (const kind in SUCCES_C12.verrous) for (const k of SUCCES_C12.verrous[kind]) if (META.verrous[kind].indexOf(k) < 0) META.verrous[kind].push(k);
+  // 3. Le contenu sort de la boutique ; l'Ascension attend le succès de l'agent (clé ascension:<agent>, meta.cleDebloquee).
+  BOUTIQUE_C11.contenuEnVente = SUCCES_C12.contenuEnVente;
+  ASCENSION_C10.debloquee = false;
+  // 4. Noyau : vignettes des succès nouveaux, ligne courte des récompenses qui ne sont pas du contenu.
+  Object.assign(SUCCES_UI.vignettes, SUCCES_C12.vignettes);
+  const L = SUCCES_C12.fenetres.lignes;
+  for (const k in L) if (/^(outil|mecanique|ascension|partie|victoire):/.test(k)) SUCCES_RECOMPENSE.courtes[k] = L[k].charAt(0).toUpperCase() + L[k].slice(1);
+  // 5. Mécaniques révélées : Survoltage (C6 l'avait éteint « faute de succès ») et terminal (G18) suivent REVELE_C12. Un
+  //    réglage posé à la main (tests, SR_REGLAGES) l'emporte sur la méta (accesseur avec mémoire).
+  const forceSurv = [null];
+  Object.defineProperty(COFFRES_C6.survoltage, 'debloque', {
+    get: () => (forceSurv[0] !== null ? forceSurv[0] : REVELE_C12[R12_SURVOLTAGE] === 1),
+    set: (v) => { forceSurv[0] = v === null || v === undefined ? null : !!v; },
+    enumerable: true, configurable: true,
+  });
+  const decalage = PALIERS_VAGUES.terminalDecalage;
+  const forceTerm = [null];
+  Object.defineProperty(PALIERS_VAGUES, 'terminalDecalage', {
+    // −1 : aucune vague n'a n % taille === −1 (pas de terminal, piste du palier sans case « terminal »)
+    get: () => (forceTerm[0] !== null ? forceTerm[0] : REVELE_C12[R12_TERMINAL] === 1 ? decalage : -1),
+    set: (v) => { forceTerm[0] = Number.isFinite(v) ? v : null; },
+    enumerable: true, configurable: true,
+  });
+}
+//#endregion e6:C12
+
+//#region e6:C2b
+// =====================================================================================================================
+// REFONTE, CHANTIER C2, 2e moitié « C2b » (ARCHITECTURE.md § E6.C2b ; docs/refonte-vs.md G1, G8, G9). Avant C2b : le boss
+// de la vague 25 (rang 5) = le rang 4 + un cran de bossMutations ; le boss de la vague 30 = provisoire (rang 6, mêmes
+// attaques, PV 430 × niveau) ; la victoire de la vague 30 mène droit à l'écran de fin. Après : (1) le boss de rang 5 a une
+// attaque neuve, la FISSURE, et perd les obus de sa phase 1 ; (2) le boss de la vague 30 est le boss final « Cœur de
+// l'AGI », 3 phases aux attaques toutes annoncées au sol (piliers, laser qui suit lentement, sol qui se dérobe ; « tout le
+// monde » en phase 3), sans obus ni balayage (les deux causes de mort du « bon » aux boss) ; (3) après sa mort, la PURGE
+// (G8) : un poursuivant presque invincible et une nuée continue, multiplicateur de Pixelz plafonné, durée plafonnée.
+// Chaque table a son `actif` (false = l'avant, lu à chaque appel : SR_REGLAGES). Aucun nombre en dur hors d'ici.
+// =====================================================================================================================
+export const BOSS_C2B = {
+  actif: true,
+  // ----- Boss de rang 5 (vague 25), G9 : « le rang 5 est à concevoir ». Mutations de bossMutations gardées (drones, enragement,
+  // recharges) ; en plus, la FISSURE : une ligne de cercles qui part de ses pieds vers le joueur (visée figée à l'annonce),
+  // tous tracés d'un coup, qui frappent l'un après l'autre en s'éloignant de lui. On l'esquive d'un pas de côté.
+  // ⚑ Femz : il perd les obus de sa phase 1 (sansObusPhase1) — l'attaque neuve remplace une cause de mort, au lieu de s'y ajouter.
+  rang5: {
+    actif: true,
+    rang: 5,
+    sansObusPhase1: true,
+    fissure: {
+      phases: [1, 2, 3],
+      annonce: 1.1, // s entre le tracé de la ligne et le 1er impact (la ligne entière est visible dès le départ)
+      cercles: 7,
+      pas: 2.3, // m entre deux cercles, le long de la ligne (le 1er à pas du bord de son corps)
+      rayon: 1.7, // m
+      ecart: 0.12, // s entre deux impacts successifs (la fissure « court » à pas / ecart ≈ 19 m/s)
+      degats: 22, // × multiplicateur de dégâts du boss (une fois par fissure au plus : invulnérabilité après un coup)
+      recharge: [7, 5.5, 4.5], // s, par phase
+      distMin: 4, // m — il ne la lance que si le joueur est entre distMin et distMax
+      distMax: 17,
+      castSeconds: 0.45, // s immobile au tracé ; il reprend sa marche pendant qu'elle court
+    },
+  },
+  // ----- Boss final (vague 30), G9 : « le cœur de l'AGI. 3 phases, inspirées du Roi du Vide de Soulstone : piliers qui
+  // tombent à la position du joueur après un délai, lasers qui suivent lentement, sol qui se dérobe par zones. La phase 3
+  // utilise la vague tout le monde. » Même corps que les autres boss (aucun asset neuf), nom à lui.
+  final: {
+    actif: true,
+    nom: 'CŒUR DE L’AGI', // ⚑ Femz : nom affiché (barre, bannière)
+    // PV = pvParNiveau × niveau du joueur (G9), pour 90-120 s au « bon ». Calibrage (§ E6.C2b) : 1er essai à 850 (le boss
+    // provisoire à 430 tombait en 52 s, durée ∝ PV → 100 s) : 45 s médiane (40 / 45 / 64 s, 3 victoires sur 8 parties) — ce
+    // boss-ci reste beaucoup moins longtemps invulnérable (2 drones-boucliers au lieu de 4, pas de balayage) ; 2e essai à
+    // 1 700 (20 parties) : 195 s médiane (123-369 s, 9 victoires), 4 morts au boss final — la durée n'est PAS proportionnelle
+    // aux PV (≈ PV², les invocations des phases 2-3 détournent les armes du boss quand le combat dure) ; interpolé :
+    // 850 × (105 / 47)^(1/2) ≈ 1 250 pour ≈ 105 s ; 3e et 4e essais à 1 250 : 142 s (3 parties) puis 141 s médiane (62-224 s,
+    // 7 parties) ; 1 100 pour ≈ 110-120 s.
+    pvParNiveau: 1100,
+    seuils: [0.66, 0.33], // phase 2 sous 66 % des PV, phase 3 sous 33 % (trois tiers)
+    drones: 2, // drones-boucliers (reviennent à chaque phase) ; le rang 6 de bossMutations en voulait 4
+    nouvelleApres: 1.5, // s — l'attaque neuve d'une phase (laser en phase 2, sol en phase 3) part ce temps après le changement
+    // Attaques permises par phase (clés de BOSS.attacks, puis les neuves : piliers, laser, sol). Ni obus ni balayage.
+    attaques: [
+      ['slam', 'charge', 'piliers'],
+      ['slam', 'charge', 'piliers', 'laser', 'summon'],
+      ['slam', 'charge', 'laser', 'sol', 'summon'],
+    ],
+    // Piliers : `nombre` cercles, un toutes les `ecart` s, chacun posé là où se trouve le joueur à cet instant ; il tombe
+    // `annonce` s plus tard (le pilier se voit tomber du ciel pendant les `chute` dernières secondes). Bouger suffit.
+    piliers: {
+      nombre: 3, // essais à 5 : les piliers, première cause de mort du « bon » au boss final (il n'esquive pas)
+      ecart: 0.75,
+      annonce: 1.35,
+      chute: 0.3, // s — colonne lumineuse qui descend sur le cercle avant l'impact
+      hauteur: 14, // m — départ de la colonne
+      largeur: 0.9, // m — largeur de la colonne
+      rayon: 2.1,
+      degats: 10, // essais : 24 (jusqu'à 118 PV pris aux piliers par le « bon », qui n'esquive pas), 16, 12
+      recharge: [6.5, 6, 5.5], // s, par phase (compté depuis le 1er cercle)
+      castSeconds: 0.5,
+    },
+    // Laser qui suit : une ligne fine pointée sur le joueur clignote `annonce` s (elle ne bouge pas), puis le rayon part et
+    // tourne VERS le joueur à `vitesse` rad/s au plus pendant `duree` s — plus lent qu'un joueur qui court autour du boss
+    // (à 10 m, ≈ 0,65 rad/s). Dégâts par tic tant qu'on est dans le rayon ; le dash le traverse.
+    laser: {
+      annonce: 1.2,
+      duree: 4,
+      vitesse: 0.5, // rad/s
+      longueur: 17, // m depuis le centre du boss
+      largeur: 1.1, // m
+      degats: 6, // par tic (essais : 12 toutes les 0,5 s — 177 PV pris au laser par un « bon » mort au boss final —, 8)
+      tic: 0.6, // s entre deux coups au plus
+      distMax: 15, // m — il ne le lance que si le joueur est à portée
+      recharge: [0, 9, 8], // s (phase 1 : jamais)
+      ligne: 0.16, // m — largeur de la ligne d'annonce
+    },
+    // Sol qui se dérobe : `zones` grands cercles autour du joueur (le 1er sous lui), annoncés `annonce` s, puis ouverts
+    // pendant `duree` s : dégâts par tic à qui s'y tient. Une sortie toujours libre (même règle que les obus).
+    sol: {
+      zones: 3,
+      rayon: 3.6,
+      annonce: 1.6,
+      duree: 3.5,
+      degats: 6, // par tic (essais : 10, 8)
+      tic: 0.6,
+      ecartMin: 6.5, // m — centres des zones autres que la 1re, à cette distance du joueur au moins…
+      ecartMax: 9, // …et au plus
+      sortie: 120, // ° — arc laissé libre autour de la direction de sortie
+      recharge: [0, 0, 8.5],
+      castSeconds: 0.5,
+    },
+    // Phase 3 : « tout le monde » — chaque invocation sort `parInvocation` robots, un de chaque type à tour de rôle.
+    toutLeMonde: {
+      parInvocation: 4, // essai à 5 : 3 victoires sur 20, 9 morts au boss final (1 250 × niveau)
+      types: [ENEMY.RODEUR, ENEMY.DRONE, ENEMY.TIREUR, ENEMY.KAMIKAZE, ENEMY.BLINDE, ENEMY.REPARATEUR, ENEMY.FOREUSE, ENEMY.POSEUR, ENEMY.SCANNER, ENEMY.DIVISEUR],
+    },
+    invocationPhase2: ENEMY.TIREUR, // type invoqué en phase 2
+  },
+};
+
+/** Le boss de la vague n est-il le boss final de C2b ? (dernière vague d'une partie complète, BOSS_C2.final.provisoire = false) Pure. */
+export function finalC2b(n) {
+  return BOSS_C2B.actif && BOSS_C2B.final.actif && BOSS_C2.actif && !BOSS_C2.final.provisoire && isBossWave(n) && n === PARTIE_C2.vagues;
+}
+
+/** Le boss de la vague n est-il le boss de rang 5 neuf (fissure) ? Pure. */
+export function rang5C2b(n) {
+  return BOSS_C2B.actif && BOSS_C2B.rang5.actif && isBossWave(n) && bossRank(n) === BOSS_C2B.rang5.rang;
+}
+
+// ----- Purge (G8) : après la victoire de la vague 30, « un poursuivant rapide, presque invincible (PV × niveau), qui arrive
+// avec une nuée continue. On peut fuir pour encaisser des Pixelz en plus (multiplicateur plafonné à × 2), ou le tuer. Dès le
+// départ : robots plus rapides chaque minute, et contrôles (gel, recul) qui faiblissent jusqu'à l'immunité. Pas de partie
+// infinie. Débloquée par la 1re victoire. »
+export const PURGE_C2B = {
+  actif: true,
+  // ⚑ Femz (choix le plus simple) : la Purge dure au plus `dureeMax` s ; le multiplicateur de Pixelz monte en ligne droite
+  // de × 1 à × mulMax en `dureeMax` s. Elle finit à la mort du héros, au bout de dureeMax (le poursuivant le rattrape :
+  // écran de victoire, multiplicateur plein), ou si le poursuivant est détruit (multiplicateur plein). Mourir dans la Purge
+  // n'est pas une défaite : la partie est gagnée.
+  dureeMax: 120,
+  mulMax: 2,
+  // Débloquée par la 1re victoire (meta.victoireFaite AVANT celle-ci ; méta 'tout' des tests : oui). Forçage : null = la
+  // méta décide ; true / false (SR_REGLAGES, tests).
+  forcer: null,
+  annonce: 2.5, // s entre la victoire et l'arrivée du poursuivant et de la nuée (bannières)
+  poursuivant: {
+    // corps de BLINDÉ grandi (× la table des fusionnés), cerclé de rouge au sol : le plus gros robot de l'écran. Planche du
+    // 28/11 : un rôdeur grandi se perdait dans la nuée. Il garde ses manœuvres (charge annoncée par un trait rouge) et son
+    // bouclier frontal (on le blesse par le côté ou le dos).
+    type: ENEMY.BLINDE,
+    fusion: 15, // E.merged posé : × CARRY_SCALE[15] (= CARRY.mergeScaleMax, 1,9)
+    pvParNiveau: 4000, // PV = pvParNiveau × niveau du joueur (presque invincible : ≈ 3,6 fois les PV du boss final, que le « bon » met ≈ 110 s à détruire)
+    vitesse: 0.85, // × la vitesse du héros au départ…
+    degatsPartPV: 0.4, // dégâts au contact : cette part des PV max du héros
+    distance: 15, // m du héros à l'arrivée (hors du centre de l'écran, dans l'arène)
+    anneauEcart: 0.4, // s — un anneau rouge au sol sous lui toutes les anneauEcart s : on le reconnaît dans la nuée
+    anneauRayon: 2.2, // × son rayon
+  },
+  couleur: PALETTE.telegraph, // anneau à l'arrivée du poursuivant
+  nuee: {
+    ecart: 0.8, // s entre deux salves
+    parSalve: 3,
+    types: [ENEMY.RODEUR, ENEMY.DRONE, ENEMY.KAMIKAZE],
+    distance: 17, // m du héros (bord de l'écran)
+    vivantsMax: 160, // robots de la nuée en vie au plus (plafond de cadence)
+    sansButin: true, // ⚑ : la nuée ne lâche rien (pas d'XP infinie)
+  },
+  parMinute: {
+    vitesse: 0.2, // + 20 % de vitesse par minute écoulée (poursuivant et nuée), par paliers d'une minute
+    controle: 0.5, // gel et recul × (1 − 0,5 × minutes) : immunité à 2 min
+  },
+  textes: {
+    banniere: 'La Purge arrive',
+    banniere2: 'Fuyez : les Pixelz montent jusqu’à × 2',
+    hud: 'Purge', // libellé de la pastille du temps pendant la Purge
+    hudMul: 'Pixelz × {m}', // pastille de gauche pendant la Purge
+    ecranTemps: 'Purge tenue : {t}', // 3e ligne de l'écran de victoire
+    ecranMul: 'Pixelz × {m}', // 4e ligne
+    ecranTuee: 'Poursuivant détruit', // 3e ligne si le poursuivant est détruit
+  },
+};
+// État partagé de la Purge, écrit par src/purge.js (une fois par minute ou à l'arrivée), lu par enemies.applySlowF /
+// applyKnockbackF : [0] = part du gel et du recul qui s'applique encore (1 hors Purge, 0 = immunité).
+export const PURGE_ETAT = new Float64Array([1]);
+
+/** La Purge suit-elle la victoire ? debloquee = meta.victoireFaite() avant cette victoire (ou méta 'tout'). Pure. */
+export function purgeC2b(debloquee) {
+  const P = PURGE_C2B;
+  if (!P.actif || !PARTIE_C2.actif || PARTIE_C2.apres !== 'purge') return false;
+  if (P.forcer === true || P.forcer === false) return P.forcer;
+  return !!debloquee;
+}
+
+/** Multiplicateur de Pixelz après t s de Purge (× 1 → mulMax en dureeMax s, plafonné). Pure. */
+export function purgeMulC2b(t) {
+  const P = PURGE_C2B;
+  const u = P.dureeMax > 0 ? t / P.dureeMax : 1;
+  return 1 + (P.mulMax - 1) * (u < 0 ? 0 : u > 1 ? 1 : u);
+}
+//#endregion e6:C2b
+
+//#region e6:BOSS
+// =====================================================================================================================
+// BOSS FINAL NEUF « LE MARIONNETTISTE » (ARCHITECTURE.md § E6.BOSS ; Femz, 29/11 : « le boss final ressemble juste au boss
+// de base en plus fort ; je voulais un nouveau boss complet » — piste choisie : le Marionnettiste). Avant : le boss de la
+// vague 30 = le corps d'OVERCLOCK renommé « CŒUR DE L'AGI » (§ E6.C2b : piliers, laser qui suit, sol qui se dérobe). Après :
+// un très grand robot de câbles et de plaques graphite à 6 bras (assets/modeles/boss-final.glb, outils/blender/boss_final.py),
+// SUSPENDU au-dessus de l'arène par des câbles qui montent hors de l'écran, qui tire des robots du jeu comme des pantins au
+// bout de fils rouges lumineux. Gardés de C2b : les 3 phases (seuils BOSS_C2B.final.seuils), les annonces au sol, la Purge
+// après la victoire, les PV (BOSS_C2B.final.pvParNiveau × pvMul : le rééquilibrage R1 les règle au même endroit).
+// Toutes ses attaques sont ANNONCÉES au sol avant de frapper et s'esquivent en bougeant (ou d'un dash).
+// CIBLE (Femz, 29/11, docs/refonte-vs.md, refonte-vs 5dd67d4) : « ULTRA DUR À BATTRE, COMME VS » — la Faucheuse : la partie est
+// GAGNÉE quand il arrive (victoire enregistrée à son apparition) ; ensuite chaque seconde tenue fait monter les Pixelz (il EST la
+// Purge de C2b : temps tenu, multiplicateur, mourir reste une victoire) ; le tuer est un exploit rare (gros bonus). Ses attaques
+// montent en intensité tant qu'il vit, sans plateau (escalade), toujours annoncées ≥ 1 s : il tue par l'escalade, jamais par
+// une attaque injuste. Cible du « bon » : le détruit 0 à 2 fois sur 20, tient 1 à 3 min face à lui.
+// actif = false : le boss final de C2b, à l'identique (lu à l'apparition du boss : SR_REGLAGES entre deux parties).
+// =====================================================================================================================
+export const BOSS_MARIO = {
+  actif: true,
+  nom: 'LE MARIONNETTISTE', // ⚑ Femz : nom (barre de vie, bannière d'entrée)
+  surtitre: 'BOSS FINAL', // petit texte au-dessus du nom, à l'entrée
+  accroche: 'Dashez à travers ses fils rouges pour les couper.', // 2e ligne de la bannière d'entrée (texte pour qui découvre)
+  tete: 'assets/ui/boss-tete-marionnettiste.png', // portrait pixel du HUD 7 (32 × 32 ; outils/pixeliser_tete_boss.py)
+  fichier: 'boss-final.glb', // assets/modeles/ (outils/blender/boss_final.py puis cuire.sh boss-final) ; absent : le corps de C2b
+  // ⚑ Femz (29/11 : « encore plus gros ») : 12 m (était 7,5 ; le boss de base : 5) — il domine l'écran (≈ 40 % de sa hauteur
+  // au recul maximum), ses mains s'écartent de ± 6,4 m. Il flotte : sous lui, l'ombre, les annonces et le héros restent lisibles.
+  hauteur: 12,
+  rayon: 3.6, // m — emprise au sol (E.radius : cible des armes, robots repoussés de son ombre) ; le boss de base : 2,2
+  // Caméra : pendant son combat, le zoom de la molette est plafonné à `zoomMax` (léger recul s'il était plus proche : sinon il
+  // sort du cadre) ; jamais en deçà du recul maximum de Femz (ZOOM.min). Rendu à la fin du combat.
+  camera: { zoomMax: 1.3 },
+  // PV = BOSS_C2B.final.pvParNiveau × pvMul × niveau du joueur (R1 règle pvParNiveau ; pvMul ajuste ce boss-ci) ; le tuer = un
+  // exploit RARE mais réel (Femz). Mesures du 30/11 (« bon », 10 graines, base d'avant R1) : × 4 → détruit 5 fois sur 9 ;
+  // × 12 → 0 sur 9. PROVISOIRE : 8 ; à recaler sur vs-r1 (R1 affaiblit nettement le héros), seul bouton des PV de ce boss.
+  pvMul: 8,
+  // ----- escalade (s depuis son arrivée dans l'arène) : aucun plafond. Les phases viennent AUSSI avec le temps (sinon, PV d'un
+  // exploit, le « bon » ne verrait jamais les phases 2 et 3) ; puis dégâts, cadence, vitesse et nombre montent sans fin. Les
+  // annonces ne raccourcissent jamais sous leur valeur (≥ 1 s) : seule la PRESSION monte.
+  escalade: {
+    phasesTemps: [30, 60], // s — phase 2, phase 3 (ou aux seuils de PV de C2b, au premier atteint)
+    degatsParMinute: 2, // dégâts × (1 + 2 × minutes) — à 0,6 le « bon » tenait 5 min (mesure du 30/11)
+    cadenceParMinute: 0.8, // recharges et pauses ÷ (1 + 0,8 × minutes)
+    // vitesse de vol, portées (éventail, fil) et rayon des mains × (1 + 0,5 × minutes) : mesure du 30/11 à × 12 PV, le « bon »
+    // tenait jusqu'au plafond de 900 s 5 fois sur 9 en fuyant hors de portée — il ne doit plus pouvoir le distancer
+    vitesseParMinute: 0.5,
+    plusTous: 30, // s — toutes les 45 s : + 1 cercle à l'éventail, + 1 main à « attrape », + 1 pantin tenu
+  },
+  // ----- récompense (il est la Purge) : Pixelz × (1 → mulMax en `secondes` s de survie, puis plafonné) ; détruit : × mulMax ×
+  // bonusTue (⚑ Femz : récompense de l'exploit ; un vrai succès « exploit » est proposé, pas codé) ; plafond de sûreté en s
+  recompense: { mulMax: 3, secondes: 180, bonusTue: 1.5, plafond: 900 },
+  textes: {
+    // bannière après l'entrée (« SURTITRE : TITRE\nexplication », comme les autres bannières)
+    victoire: 'PARTIE GAGNÉE : TENEZ BON\nChaque seconde tenue fait monter les Pixelz',
+    hud: 'Survie', // pastille du temps tenu
+    ecranTemps: 'Tenu face au Marionnettiste : {t}', // 3e ligne de l'écran de victoire
+    ecranTue: 'Marionnettiste détruit : exploit !',
+  },
+  drones: 0, // drones-boucliers : aucun (les pantins prennent leur place)
+  // ----- vol : il flotte, pieds à `hauteur` m du sol, balancé au bout de ses câbles ; il garde `distance` m du héros
+  vol: {
+    hauteur: [3.4, 3.4, 1.1], // m sous ses pieds, par phase (phase 3 : il descend, ses bras touchent le sol)
+    descente: 1.2, // m/s — vitesse de la descente de la phase 3
+    balancement: 0.35, // m — amplitude du balancement latéral (au bout des câbles)
+    periode: 3.4, // s — période du balancement
+    roulis: 0.07, // rad — inclinaison qui suit le balancement
+    vitesse: [1.7, 2.1, 2.5], // m/s, par phase
+    distance: [10, 9.5, 7], // m — il se tient à cette distance du héros (ni plus près, ni plus loin)
+    virage: 1.6, // rad/s — il se tourne vers le héros
+    // il se place sur le CÔTÉ du héros à l'écran (gauche ou droite, le côté où il est) : à 12 m, placé au-dessus du héros
+    // (haut de l'écran) sa tête sortait du cadre ; placé dessous, son corps couvrait le héros et les annonces. Poids de l'axe
+    // gauche-droite de l'écran ajouté à sa direction (0 = où il est ; 2 = presque plein côté)
+    cote: 2,
+    // jambes qui pendent : balancier amorti (rad par m/s de vitesse, rad d'oscillation, période)
+    jambesVitesse: 0.12,
+    jambesOscille: 0.08,
+    jambesPeriode: 2.3,
+  },
+  // ----- ombre au sol, sous lui (on sait où il est même quand il plane au-dessus de la horde)
+  // (pas de bord rouge : un cercle rouge au sol est une ANNONCE d'attaque dans ce jeu — planche du 29/11)
+  ombre: { rayon: 5, opacite: 0.6, anneau: 0.16, anneauGain: 0 },
+  lueurPhase: 0.05, // × la lueur rouge des phases 2-3 (uFx.y) : à 1 tout le corps virait au rouge vif (planches du 29/11) ; il reste graphite
+  // animation secondaire (Femz, 29/11 : « il fait trop statique ») — temps de jeu, ressorts amortis, jamais d'à-coup :
+  // pendule autour du point d'attache des câbles (raideur 1/s², amorti 1/s, inertie = rad par m/s² d'accélération, angle
+  // maximal), jambes en balancier retardé, recul aux coups (rad/s par part des PV max perdue, plafonné par image), coup du
+  // passage de phase (rad/s), spasme des bras (1 → 0 en 1 / spasmeBaisse s), détente du coude (part finale de l'annonce)
+  anim: { raideur: 5.8, amorti: 0.9, inertie: 0.06, angleMax: 0.35, raideurJambes: 9, amortiJambes: 1.1, jambes: 1.2, recul: 15, reculMax: 0.05, phaseCoup: 0.8, spasmeBaisse: 0.8, detente: 0.15 },
+  ombreFils: { opacite: 0.42, largeur: 0.8, hautMax: 40 }, // ombres des fils et câbles au sol : opacité, × largeur du fil, m au-delà desquels rien
+  flashCoups: 0, // × le flash blanc des coups reçus (toutes les armes le visent : à 1 il restait blanc en continu, à 0,1 encore pâle — vitrine du 29/11) ; le recul sur ses câbles dit les coups
+  // ----- entrée en scène : alarme (marque au sol), descente du haut de l'écran suspendu à ses câbles, fils qui se tendent ;
+  // ≤ 4 s ; « Passer » (Entrée) l'abrège. La bannière (surtitre, nom, accroche) dure toute l'entrée.
+  entree: {
+    alarme: 0.7, // s — marque au sol avant la descente
+    descente: 2.4, // s — du haut de l'écran à sa hauteur de vol (amortie à la fin)
+    tension: 0.6, // s — les fils se tendent (les mains se lèvent), puis le combat commence
+    depart: 36, // m au-dessus de sa hauteur de vol au début de la descente (hors de l'écran)
+    banniere: 3.6, // s
+    trauma: 0.35, // secousse quand les câbles se raidissent
+  },
+  // ----- câbles qui le tiennent : de son dos jusqu'à `haut` m (hors de l'écran) ; épaisseur à l'écran (px pour 1080 px de
+  // haut, mise à l'échelle de la fenêtre), sombres
+  cables: { haut: 70, largeurPx: 9, couleur: 0x15171c, ondulation: 0.25, periode: 4.1, segments: 6 },
+  // ----- fils rouges lumineux (mains → pantins, mains → sol pendant les attaques) : cœur et halo en PIXELS à l'écran (pour
+  // 1080 px de haut) — « vraiment visibles » à tous les zooms ; ils ondulent (amplitude en m au milieu du fil)
+  fils: {
+    couleur: 0xff2a2a,
+    coeurPx: 3,
+    halePx: 13,
+    gain: 2.6, // > seuil du bloom : halo rouge
+    segments: 10,
+    ondulation: 0.35,
+    frequence: 2.2, // Hz
+    cap: 160, // segments dessinés au plus (fils + câbles : un appel de dessin chacun)
+  },
+  // ----- pantins : des robots du jeu attachés à ses fils (EFLAG.PANTIN), qu'il fait danser en ronde autour de lui, lance
+  // sur le héros (phase 2) ou tire vers lui (phase 3). Couper un fil (le traverser pendant un dash) : le pantin s'effondre
+  // (détruit, sans butin) et le Marionnettiste perd `coupe.perte` de ses PV max. ⚑ Femz : la règle.
+  pantins: {
+    max: [3, 4, 5], // pantins tenus au plus, par phase
+    types: [ENEMY.RODEUR, ENEMY.BLINDE, ENEMY.TIREUR, ENEMY.DRONE, ENEMY.KAMIKAZE, ENEMY.REPARATEUR], // à tour de rôle
+    pvMul: 3, // × PV de la horde de la vague 30 (invocPvC2) ; à 1,5 le héros de la vague 30 les détruisait avant qu'ils agissent
+    leve: 0.6, // m — ils pendent au-dessus du sol
+    bercement: 0.25, // m — ils se balancent au bout du fil
+    ronde: { rayon: 7.5, vitesse: 0.55, suivi: 6 }, // m, rad/s ; suivi = 1/s de rappel vers leur place
+    coupe: { perte: 0.02, dashSeul: true, portee: 0.55 }, // part des PV max du boss ; seulement en dash ; m autour du fil
+  },
+  // ----- attaques (phases : 1, 2, 3 ; recharges par phase en s, 0 = jamais) — choisies dans l'ordre de `ordre`
+  ordre: ['attacher', 'attrape', 'rappel', 'balayage', 'lancer', 'eventail'],
+  pause: [1.2, 0.8, 0.6], // s entre la fin d'une attaque et le choix de la suivante
+  premiereAttaque: 1.0, // s après l'entrée
+  nouvelleApres: 1.2, // s — l'attaque neuve d'une phase part ce temps après le changement
+  attaques: {
+    // Attacher : `nombre` marques au sol autour de lui (annonce), ses fils y descendent, un robot y est accroché.
+    attacher: { recharge: [7, 7, 6], nombre: 2, annonce: 1.2, rayon: 1.2 },
+    // Éventail : les 3 bras d'un côté frappent le sol en éventail vers le héros, l'un après l'autre (3 cercles annoncés).
+    eventail: { recharge: [4.5, 4.2, 3.6], cercles: 3, rayon: 2.1, distance: 8.5, ecartDeg: 28, annonce: [1.3, 1.15, 1.0], ecart: 0.18, degats: 12, distMax: 16 },
+    // Fil qui balaie : un fil tendu entre deux mains et le sol balaie un arc devant lui (annonce : la ligne et l'arc au sol).
+    balayage: { recharge: [0, 8, 7.5], annonce: 1.3, duree: 1.8, arcDeg: 120, longueur: 19, largeur: 0.9, degats: 12, distMax: 18 },
+    // Lancer : un pantin est arraché du sol et lancé là où est le héros (cercle annoncé) ; il se brise à l'impact.
+    lancer: { recharge: [0, 6, 5], annonce: 1.15, montee: 0.35, hauteur: 6, rayon: 2.2, degats: 14 },
+    // Mains qui attrapent (phase 3) : `mains` cercles posés un à un sur le héros ; une main s'y abat après l'annonce.
+    attrape: { recharge: [0, 0, 6.5], mains: 3, ecart: 0.6, annonce: 1.2, rayon: 1.9, degats: 12 },
+    // Rappel (phase 3) : tous les pantins tirés vers lui en ligne droite (lignes annoncées au sol) ; ils blessent au passage.
+    rappel: { recharge: [0, 0, 10], annonce: 1.0, duree: 0.55, largeur: 1.4, degats: 10 },
+  },
+};
+
+/** Le boss de la vague n est-il le Marionnettiste ? (boss final de C2b, BOSS_MARIO actif) Pure. */
+export function marioBoss(n) {
+  return BOSS_MARIO.actif && finalC2b(n);
+}
+
+/** Nom du boss final (barre, bannière) : le Marionnettiste, ou le « Cœur de l'AGI » de C2b. Lu à l'appel. */
+export function nomBossFinal() {
+  return BOSS_MARIO.actif ? BOSS_MARIO.nom : BOSS_C2B.final.nom;
+}
+//#endregion e6:BOSS
+
+//#region e6:U6
+// =====================================================================================================================
+// Refonte d'après VS, chantier U6 (ARCHITECTURE.md § E6.U6) — l'interface refaite d'après les maquettes choisies par Femz
+// le 29/11 (docs/refonte/propositions sur la branche vs-propal) : rareté A « échelle de lumière » (le même signe partout),
+// coffre C « surenchère », cartes de niveau B « modules reliés à l'agent », Décryptage A « étal en liste », écran de fin A
+// « rapport ». Présentation seulement : aucune règle de jeu ne change. Tout se lit ici ; aucun nombre en dur dans ui.js.
+// Styles : src/ui-u6.css (chargée après ui-pile.css). Chaque écran se coupe seul (`ecrans`) : l'écran d'avant revient.
+// =====================================================================================================================
+export const UI_U6 = {
+  actif: true,
+  ecrans: { coffre: true, cartes: true, decryptage: true, fin: true, hudGlisse: true },
+  // ── rareté — « échelle de lumière » : plus c'est rare, plus le cadre est épais, plus ça brille, plus ça bouge
+  rarete: {
+    // Divin (6/6, ex-« Root », Femz 29/11) : ni rouge (le rouge dit le danger, G19) ni blanc — MULTICOLORE, irisé, reflets
+    // animés, cadre à lui (double filet irisé et deux gemmes). Les teintes de l'irisation, dans l'ordre du dégradé :
+    divin: ['#ff7ce0', '#b06cff', '#4dd8ff', '#7cffb0', '#ffe07a', '#ff7ce0'],
+    divinTour: 4, // s : un tour des reflets du cadre irisé
+    // par rareté (Brut … Divin) : épaisseur du cadre et rayon de la lueur, en rem (1 rem = 16 px à 1280 × 720)
+    cadre: [0.125, 0.1875, 0.1875, 0.25, 0.3125, 0.3125],
+    lueur: [0, 0.35, 0.9, 1.4, 2.1, 2.1],
+    fond: [0.03, 0.08, 0.13, 0.18, 0.26, 0.26], // part de la couleur dans le fond de la case
+    // mouvement RÉSERVÉ au rare (Brut et Compilé immobiles) — périodes en secondes
+    respire: 2, // Rare : la lueur respire
+    reflet: 1.5, // Épique et plus : un reflet passe
+    rayons: 7, // Légendaire : rayons qui tournent (un tour)
+    etincelles: 1.2, // Légendaire : étincelles qui clignotent
+    // Femz, 29/11 (sens des deux plus hautes) : Légendaire = les armes évoluées (or) ; Divin = les fusions. Affichage
+    // seulement, la logique ne change pas : une arme évoluée et son lot portent Légendaire (c'était déjà la couleur du lot
+    // d'évolution, EVOLUTION_RULES.rarity) ; un objet né d'une fusion porte Divin (avant : la couleur Noyau, ui.js
+    // ITEM_COLOR) ; une arme au niveau 8 (le dernier) porte Légendaire sur les cartes de niveau et au Décryptage ; tout le
+    // reste d'une carte de niveau reste neutre (G2 : pas de rareté).
+    evolution: 4,
+    fusion: 5,
+    niveauMax: 4,
+  },
+  // ── coffre C — « surenchère » : la rareté monte palier par palier, hésite, puis les lots se retournent
+  coffre: {
+    gros: 3, // à partir de ce nombre de lots, c'est un « gros coffre » (grand moment) ; en dessous : court et sobre
+    ouverture: 0.5, // s : le coffre arrive, puis le 1er palier (Brut)
+    pasPetit: 0.28, // s entre deux paliers d'un petit coffre
+    pasGros: [0.65, 0.75, 0.85, 0.95, 1.05], // s avant le palier k + 1 d'un gros coffre : chaque palier plus lent
+    hesite: { duree: 0.95, tics: 6, depuis: 2 }, // gros coffre dont le plus haut palier ≥ depuis : clignote entre les deux derniers
+    eclatPetit: 0.3, // s de garde après le dernier palier (petit coffre)
+    eclatGros: 0.6, // idem, gros coffre
+    eclatRare: 0.6, // s de plus quand le palier atteint Épique ou mieux : flash, rayons, pluie
+    rare: 3, // à partir de ce palier : flash, rayons, secousse et (gros coffre) son du gros lot
+    retournePetit: 0.25, // s entre deux cartes qui se retournent (petit coffre)
+    retourneGros: 0.45, // idem, gros coffre — la meilleure carte se retourne en dernier
+    retourneDuree: 0.36, // s d'un retournement (animation CSS)
+    garde: 0.4, // s après le dernier retournement avant qu'on puisse tout prendre
+    trauma: 0.3, // secousse au palier rare (× TRAUMA.BOSS)
+    textes: {
+      // titre = la bannière de l'élite porteuse de ce palier (CARRIER_RARITY.labels : « CACHE RARE », « CACHE DIVINE »…)
+      titreRare: '{t} !', // palier rare atteint (Épique ou mieux)
+      monte: 'La rareté monte', // § E6.DESIGN : sans « … » (règle stricte : aucune ellipse)
+      lots1: '1 lot',
+      lotsN: '{n} lots',
+      dontEvo: ', dont une évolution',
+      prendre: 'Prendre',
+      toutPrendre: 'Tout prendre',
+      evolution: 'ÉVOLUTION',
+      niveaux: '{r} · +{n} NIV.',
+    },
+  },
+  // ── cartes B — modules reliés à l'agent par des pistes de circuit (positions en rem depuis le centre de l'écran)
+  cartes: {
+    // centre (x, y) de chaque module selon le nombre de cartes ; l'écran fait 80 × 45 rem à 16:9 (rem = hauteur / 45)
+    places: {
+      1: [[0, -9.3]],
+      2: [[-20, -6], [20, -6]],
+      // modules des côtés à la hauteur de l'agent : leurs pistes passent SOUS les noms des modules du haut
+      3: [[-23, 1], [0, -9.3], [23, 1]],
+      4: [[-29, 1], [-10, -9.3], [10, -9.3], [29, 1]],
+    },
+    module: 7.2, // rem : côté de la puce
+    vertPassif: '#5cf07a', // couleur d'un module de passif (le vert des améliorations, comme les cartes de C3)
+    socle: 1.6, // rem : rayon du socle de l'agent au centre (là où arrivent les pistes)
+    // la boîte de détail (module visé) : sous l'agent, centrée ; largeur et haut (depuis le centre) en rem
+    detail: { largeur: 38, haut: 7.5, lignesMax: 6 },
+    textes: { lead: 'Choisissez un module : il compte pour cette partie.', max: '{a} → {b} · MAX', dernier: '{n} · niveau {b}, le dernier', evoProchain: 'Évolue au prochain coffre' },
+  },
+  // ── Décryptage A — étal en liste : un niveau par ligne, prix à droite, détail de la ligne choisie en bas
+  decryptage: {
+    lignesVisibles: 6, // lignes d'armes avant que la liste ne défile (6 armes au plus aujourd'hui)
+    textes: { armes: 'Armes · {n} / {m}', niveau: 'Niv. {a} → {b}', max: 'NIV. {a} · MAX', dernier: 'DERNIER NIVEAU', acheter: 'Acheter', choisie: 'Choisie' },
+  },
+  // ── écran de fin A — rapport : agent, stats une par ligne, tableau d'arsenal, passifs
+  fin: {
+    lignes: 5, // lignes du tableau d'arsenal visibles ; au-delà, il défile (barre visible)
+    textes: {
+      victoire: 'Victoire',
+      defaite: 'Défaite',
+      kickerVictoire: 'Protocole accompli',
+      kickerDefaite: '{a} hors service',
+      stats: ['Temps', 'Vague', 'Niveau', 'Robots détruits', 'Coffres ouverts'],
+      arsenal: 'Arsenal',
+      cols: ['Arme', 'Niveau', 'Dégâts', 'Robots', 'Part'],
+      passifs: 'Passifs',
+      aucunPassif: 'Aucun passif pendant cette partie.',
+      evoluee: 'ÉVOLUÉE',
+      max: 'MAX',
+      pixelz: 'Pixelz gagnés',
+    },
+  },
+  // ── HUD qui glisse (Femz, 29/11) : une UI plein écran s'ouvre → chaque bloc du HUD sort par son bord le plus proche
+  hud: {
+    sortie: 0.18, // s
+    retour: 0.28, // s
+    courbeSortie: 'cubic-bezier(0.4, 0, 1, 1)',
+    courbeRetour: 'cubic-bezier(0.2, 1.35, 0.4, 1)', // léger dépassement
+    marge: 4, // rem : le bloc sort de sa taille PLUS cette marge (sa lueur et son écart au bord compris)
+    // écrans plein écran qui font sortir le HUD (SCREEN.*) : cartes de niveau, coffre, Décryptage (marchand et terminal),
+    // fusion, fin. ⚑ La pause n'y est pas : l'inventaire y montre la légende des repères du HUD (§ E5.X7, A13), et le bloc
+    // du bas en sort déjà (§ E4.E.1) ; l'ajouter = une ligne ('pause').
+    ecrans: ['levelup', 'chest', 'shop', 'fusion', 'gameover'], // § E6.U7 : + UI_U7.hudEcrans (la pause, Femz 30/11)
+    // bord de sortie de chaque bloc du HUD (classe du bloc → 'haut' | 'bas' | 'gauche' | 'droite') ; ui.js pose
+    // sr-ancre-<bord> sur le bloc (le HUD7 de la branche vs-hud n'a qu'à reprendre ces classes). Sans ancre : fondu seul.
+    // HUD7 (§ E6.HUD7) : onglet du haut et pilules de bonus → haut ; barre du bas (touches, dash) → bas ; bloc du boss
+    // (en haut à gauche) → haut-gauche. Les classes du HUD d'avant restent (UI_U6 sans HUD7, tests d'avant).
+    ancres: {
+      'sr-v7-onglet': 'haut', 'sr-hud-effects': 'haut', 'sr-hud-initiation': 'haut', 'sr-boss': 'haut-gauche',
+      'sr-hud-bottom': 'bas',
+      'sr-hud-top': 'haut', 'sr-bloc-vague': 'haut', 'sr-bloc-etat': 'haut', 'sr-hud-temps': 'haut', 'sr-palier': 'haut',
+      'sr-xp': 'haut', 'sr-asc': 'bas', 'sr-col-droite': 'droite',
+    },
+  },
+};
+
+// ?u6=0 dans l'adresse : l'interface d'avant (planches « avant / après » dans le vrai jeu, tests/u6-planches.mjs)
+if (typeof location !== 'undefined' && /[?&]u6=0(&|$)/.test(location.search)) UI_U6.actif = false;
+
+/** Couleur unie (#rrggbb) de la rareté r (0 Brut … 5 Divin) : textes, jauge ; Divin = sa couleur de repli nacrée. */
+export function couleurRareteU6(r) {
+  const R = RARITIES[r < 0 ? 0 : r >= RARITY_COUNT ? RARITY_COUNT - 1 : r];
+  return '#' + R.color.toString(16).padStart(6, '0');
+}
+
+/**
+ * Coffre C : la chronologie d'une ouverture (pure, hors combat). rar = raretés des lots (dans l'ordre du coffre), n = leur
+ * nombre, taille = lots tirés (1, 3, 5 ; l'évolution peut en ajouter un). Rend { gros, haut, paliers[k] (instant du palier
+ * k, k = 0 … haut), hesite [début, fin] (ou null), eclat, ordre (indices des lots, la meilleure en dernier), retourne[j]
+ * (instant du j-ième retournement), fin (on peut tout prendre) }. chests.js en tire revealSeconds (garde de main.js) ;
+ * ui.js joue la même chronologie.
+ */
+export function chronoCoffreU6(rar, n, taille) {
+  const K = UI_U6.coffre;
+  let haut = 0;
+  for (let k = 0; k < n; k++) if (rar[k] > haut) haut = rar[k];
+  const gros = n >= K.gros || taille >= K.gros;
+  const PU7 = !gros && UI_U7.actif ? UI_U7.coffrePetit : null; // § E6.U7 : petit coffre ≈ 3 s (maquette C)
+  const ouv = PU7 !== null ? PU7.ouverture : K.ouverture;
+  const paliers = [ouv];
+  let t = ouv;
+  let hesite = null;
+  for (let k = 1; k <= haut; k++) {
+    t += gros ? K.pasGros[Math.min(k - 1, K.pasGros.length - 1)] : PU7 !== null ? PU7.pas : K.pasPetit;
+    if (gros && k === haut && haut >= K.hesite.depuis) {
+      hesite = [t, t + K.hesite.duree];
+      t += K.hesite.duree;
+    }
+    paliers.push(t);
+  }
+  const eclat = t;
+  t += (gros ? K.eclatGros : PU7 !== null ? PU7.eclat : K.eclatPetit) + (haut >= K.rare ? K.eclatRare : 0);
+  // ordre des retournements : rareté croissante, à égalité l'ordre du coffre — la meilleure en dernier
+  const ordre = [];
+  for (let k = 0; k < n; k++) ordre.push(k);
+  ordre.sort((a, b) => rar[a] - rar[b] || a - b);
+  const retourne = [];
+  const pas = gros ? K.retourneGros : PU7 !== null ? PU7.retourne : K.retournePetit;
+  for (let j = 0; j < n; j++) retourne.push(t + j * pas);
+  const fin = (n > 0 ? t + (n - 1) * pas + K.retourneDuree : t) + (PU7 !== null ? PU7.garde : K.garde);
+  return { gros, haut, paliers, hesite, eclat, ordre, retourne, fin };
+}
+//#endregion e6:U6
+
+//#region e6:HUD7
+// § E6.HUD7 (ARCHITECTURE.md) — HUD en partie validé par Femz le 29/11 (maquettes docs/refonte/hud-valide/hud6.html, v=7 et
+// v=bm0) : onglet en haut au centre (fragments, temps de partie, vague, robots tués), barre d'action en bas au centre
+// (portrait, PV, armes, Ascension, niveau et XP en anneau), passifs au-dessus, bloc du boss en haut à gauche. Mesures de
+// la maquette en px à 2560 × 1440 (1 rem = 32 px) : ui-pile.css, bloc « e6:HUD7 ». Thème carte mère seulement.
+export const HUD_V7 = {
+  actif: true, // false : le HUD d'avant (bloc VAGUE / CHRONO, colonne des passifs, puce)
+  textes: { fragments: 'FRAGMENTS', tues: 'ROBOTS TUÉS', vague: 'VAGUE ', sur: ' / ', point: ' · ', boss: 'BOSS', pv: ' PV', niv: 'NIV.', phase: 'PHASE ' },
+  robot: 'assets/ui/robots/robot-0.png', // icône des robots tués (48 px)
+  bossTete: 'assets/ui/boss-tete.png', // portrait pixel du boss (32 × 32, affiché en 96 × 96 : 3 × 3 exact)
+  // Médaillon gauche : la TÊTE de l'agent centrée (vignettes 280 × 238 de VITRINE.vignettes). cx, cy = centre visé en px de
+  // la vignette ; echelle = agrandissement (maquette : Éclaireur 2,5, centre 124,8 / 58,4, soit background 700 × 595 à
+  // −248 / −82 dans un disque de 128 px). Clé « agent-skin », sinon « agent ». Centres mesurés sur l'alpha des vignettes :
+  // tête de l'Éclaireur (126,5 ; 45), décalage de la maquette (−1,7 ; +13,4) reporté sur les autres, puis réglé à l'œil sur
+  // des recadrages simulés (docs/refonte/hud-valide/jeu-hud7-agent-*.png pour le vrai rendu).
+  portrait: {
+    disque: 128, // px à 2560 × 1440
+    eclaireur: { cx: 124.8, cy: 58.4, echelle: 2.5 },
+    bastion: { cx: 145, cy: 52, echelle: 2.2 }, // casque plus large : 2,2 pour qu'il tienne entier dans le disque
+    shinobi: { cx: 110, cy: 58, echelle: 2.5 },
+    'shinobi-ombre': { cx: 110, cy: 60, echelle: 2.5 },
+  },
+  // Bloc d'Ascension de la barre : 3 lignes (« ASCENSION », nom court à la couleur de l'agent, « 0 / 8 dashs »)
+  ascension: { nomCourt: ['HYPERFRÉQ.', 'FORTERESSE', 'OMBRE'], unite: [' dashs', ' ferraille', ' contrat'] },
+  bossPvHz: 10, // PV chiffrés du boss : réécrits au plus 10 fois par seconde (texte : pas de mise en page à chaque image)
+  // Choix « d3 » de Femz (29/11, docs/refonte/propositions/hud7-dash-bonus-3.png) : bonus à durée en pilules sous l'onglet
+  // du haut ; rangée de touches au-dessus de la barre, à droite : A, E, R (compétences à venir, § fiche 29/11 — cases
+  // vides) puis le dash (Espace) avec sa recharge en voile tournant.
+  touches: [
+    { touche: 'A', vide: 'BIENTÔT' },
+    { touche: 'E', vide: 'BIENTÔT' },
+    { touche: 'R', vide: 'ULTIME' },
+  ],
+  dash: { touche: 'ESPACE', icone: 'assets/ui/icones/bonus-dashCd.png' },
+};
+//#endregion e6:HUD7
+
+//#region e6:U5
+// =====================================================================================================================
+// REFONTE, CHANTIER U5 (ARCHITECTURE.md § E6.U5 ; demande de Femz du 29/11/2026 : « une refonte de cette UI comme img1,
+// avec des cartes de perso ; on retire la double UI avec l'animation qui rentre dans les cards, tout en une seule page
+// réactive, des infos plus claires et simples avec des icônes pour les infos principales et un scroll dans la carte
+// d'infos pour que tout tienne ; la sélection d'archétype devient « Skins », où l'on clique pour choisir ses skins »).
+// L'écran Agents est UNE page (src/ui-agents.js) : les agents en cartes portrait à gauche, l'agent en 3D au centre (la
+// vitrine, cadre « fiche » inchangé), la carte d'infos à droite (elle défile À L'INTÉRIEUR, jamais la page), la rangée
+// « Skins » en bas au centre, « Retour » et « Jouer · <agent> » au pied. Retirés : la grille puis la fiche, l'étirement
+// (§ E6.U4), le volet au survol des cartes (§ E6.U3 : ses phrases passent dans la carte d'infos), la parallaxe de l'écran.
+// Tailles en rem (1 rem = 16 px à 1280 × 720, 32 px à 2560 × 1440 : la page garde ses proportions en 16:9).
+// =====================================================================================================================
+export const AGENT_PAGE = {
+  // Femz (30/11, variante C de docs/refonte/propositions/u5-colonne-C.png) : les agents en COLONNE de petites cases carrées
+  // à coins biseautés, portrait pixel, nom à côté, ▶ devant l'agent montré (au-delà de la hauteur, la colonne défile)
+  colonnes: 1, // une case par rangée (navigation au clavier : ↑ / ↓ de case en case)
+  // portrait pixel d'une case : la vignette de l'agent (VITRINE.vignettes, skin choisi ; verrouillé : sa silhouette)
+  // recadrée sur la tête et le buste — carré de côté max(hauteur × la hauteur de l'agent, largeur × sa largeur), posé à
+  // haut × ce côté au-dessus du haut de l'agent — puis réduite à px × px pixels, affichée agrandie en pixels nets
+  portrait: { px: 32, hauteur: 0.46, largeur: 0.62, haut: 0.04 },
+  defilRem: 5, // focus sur la carte d'infos (clavier, manette) : ↑ / ↓ la font défiler d'autant
+  // nom de l'agent en tête de la carte d'infos : nomRem au plus, ramené pour tenir dans nomLargeurRem (chasse de
+  // Determination : AGENT_SCREEN.fiche.nomChasse em par lettre, sans lecture de la mise en page)
+  nomRem: 3.1,
+  nomLargeurRem: 16.5,
+  // les infos principales, avec leur icône (symboles du jeu, src/ui.js) : une par barre de AGENT_SCREEN.bars, même ordre
+  stats: [
+    { icone: 'sr-b-maxHp', label: 'PV' }, // Femz (30/11) : « PV » plutôt que « Points de vie »
+    { icone: 'sr-b-moveSpeed', label: 'Vitesse' },
+    { icone: 'sr-b-armor', label: 'Blindage' },
+    { icone: 'sr-b-dashCd', label: 'Recharge du dash' },
+  ],
+  textes: {
+    blindage: (pct) => '−' + pct + ' % de dégâts', // valeur du Blindage (un seul chiffre) ; 0 : aucun
+    blindageAucun: 'aucun',
+    verrouAgent: 'Agent verrouillé', // en tête de la carte d'infos d'un agent verrouillé (sa condition : au pied)
+    debloquer: 'Pour le débloquer', // au survol de la case d'un agent verrouillé, au-dessus de sa condition (retour du 30/11)
+    skinVerrou: 'Verrouillé', // statut d'une vignette de skin
+  },
+};
+// Femz (30/11) : les boss géants du décor 3D seulement sur l'ÉCRAN TITRE — ni sur la page Agents (cadre « fiche » de la
+// vitrine), ni ailleurs ; cachés, ils ne sont pas mis à jour (src/menu/decor-titre.js, cadrer)
+VITRINE.decor3d.bossCadres = { titre: true, fiche: false };
+//#endregion e6:U5
+
+//#region e6:R1
+// =====================================================================================================================
+// REFONTE, CHANTIER R1 (ARCHITECTURE.md § E6.R1) — rééquilibrage d'après la 1re partie de Femz (29/11, profil neuf) :
+// « 1. on a trop vite plein de choix d'armes ; 2. trop de fragments trop vite (vague 10 mes 3 armes étaient déjà niveau
+// max) ; 3. les mobs meurent trop vite, je les one-shot tous […] aucune sensation de danger ; 4. les mobs coulent sous la
+// map à la fin des vagues ; 5. réduire l'angle de tir auto du perso […] il se retourne et tire auto à 360 degrés » ;
+// puis « 6. trop de coffres […] pas assez cette sensation de rareté et de prestige ». Ces retours PRIMENT sur les cibles
+// de docs/refonte-vs.md quand ils les contredisent (G2 « ≈ 3 cartes par minute », garanties « 6 armes à la vague 8 »,
+// G6 0,8 coffre par minute, G7 PV du rôdeur) : dit au § E6.R1. Tous les chiffres de R1 sont ici.
+// =====================================================================================================================
+// 5. Cône de tir (src/cone-tir.js) : les armes qui choisissent une cible ne la cherchent que dans ce cône devant le héros
+// (axe = visée en mode Souris, direction de marche en mode Clavier, la dernière s'il est immobile). Sans cible dans le
+// cône, l'arme ATTEND (sa salve reste prête et part dès qu'un robot y entre) : elle ne tire pas dans le vide.
+export const CONE_TIR_R1 = {
+  actif: true,
+  degres: 120, // ⚑ Femz : angle TOTAL du cône (60° de chaque côté de l'axe)
+  rayonToujours: 0, // m : sous ce rayon, un robot compte comme devant (0 = jamais : un robot dans le dos n'est pas visé)
+  // m : portée de VISÉE des armes filtrées — au-delà, un robot n'est pas une cible, même dans l'axe (0 = la portée de
+  // chaque arme : blaster 14-22 m, rail 24 m…). Le levier du danger (retour 3 : « les robots meurent avant d'être à 5 m »)
+  // types visés à la portée de leur arme malgré porteeVisee (en plus des tireurs à distance et du boss) : le kamikaze —
+  // son explosion à la mort (v3, vague 28 : « explose quand même ») tombait sur le héros quand il n'était tiré qu'à 6 m ;
+  // mesuré (30/11) : 5 morts du « bon » sur 8 à la vague 28 PILE, celle des kamikazes v3. Le jeu dit d'ailleurs « vos armes
+  // les détruisent avant qu'ils arrivent » (conseil de mort).
+  porteeExemptes: ['kamikaze'],
+  porteeVisee: 6, // calibré (30/11) : 8 m → 19 % des robots à moins de 5 m à la vague 10 (« bon »), 6 m → 30 %
+  // Vue fixe (ZQSD + clic droit façon LoL, § E5.AB.14 ; décisions de Femz du 29/11) : l'axe du cône suit le CURSEUR (héros
+  // → point du sol sous le curseur, comme on vise dans LoL), indépendant de la marche ; curseur jamais bougé ou à moins de
+  // `mort` m du héros : la dernière visée reste (la direction de marche tant que le curseur n'a jamais servi). MAIS « on ne
+  // doit pas pouvoir tirer en arrière si le héros marche de face » : tant que le héros avance (vitesse > `vitesseMarche`
+  // m/s), l'écart entre l'axe et sa direction de marche est plafonné à `ecartMarche` degrés (au-delà, l'axe est ramené au
+  // bord) ; à l'arrêt, le curseur est libre. En Caméra libre : l'avant de la caméra (inchangé).
+  // ecartMarche : 30° (Femz, 30/11 : avec le demi-cône de 60°, les tirs ne dépassent jamais le côté du héros qui marche)
+  vueFixe: { curseur: true, mort: 0.6, ecartMarche: 30, vitesseMarche: 0.5 },
+  // Arc au sol, Vue fixe SEULEMENT (Femz 29/11 : rien en Caméra libre ; « subtil ») : un arc fin au rayon `rayon` sur
+  // l'angle du cône, deux amorces de bord (`bord` m vers le héros), couleur de l'agent, opacité `alpha`, sans remplissage,
+  // dessiné SOUS les zones annoncées des robots (y 0,03, ordre 1,25) et caché par les robots (test de profondeur).
+  arc: { actif: true, rayon: 2.6, epaisseur: 0.07, bord: 0.45, alpha: 0.18, y: 0.02, ordre: 0.9, pixel: 4 },
+  // armes qui CHOISISSENT une cible (filtrées) ; les autres ne changent pas : orbitaux (orbite), I.E.M (zone autour du
+  // héros), tourelles posées et canon lourd (ils tirent depuis leur socle), mines (posées), marteau (onde autour du
+  // héros), Frappe éclair (déjà lancée vers la visée)
+  armes: ['blaster', 'shotgun', 'rail', 'rockets', 'ricochet', 'blade', 'boomerang', 'pool', 'katana', 'grenade', 'smoke'],
+};
+
+// 1. Armes plus rares dans les cartes (progression.js) : PLAFOND d'armes tenues selon la vague — au-delà, aucune carte
+// d'arme nouvelle (la nouveauté devient un passif) ; la carte « nouveauté » n'est une arme qu'avec la probabilité
+// nouveauteArme ; garanties de C3 (CARTES_C3.garantie) remplacées par celles-ci (niveaux, calendrier [vague, armes]).
+export const ARMES_R1 = {
+  actif: true,
+  plafond: [[1, 2], [6, 3], [9, 4], [14, 5], [20, 6]], // [dès la vague, armes tenues au plus] — validé par Femz (29/11 : 2 jusqu'à la 5 ; 30/11 : 5e à la 14, 6e à la 20 ; avant : 12 et 15)
+  nouveauteArme: 0.5,
+  garantie: { niveaux: [2, 3], calendrier: [[2, 2], [8, 3], [12, 4]], cartesArme: 2 }, // 2e arme dès la vague 2 (le débutant mourait à la vague 3 sans elle)
+};
+// 2 bis. Niveau écrit MAXIMUM d'une arme selon la vague (retour 2 de Femz : « vague 10 mes 3 armes étaient déjà niveau
+// max ») — mesuré (29/11) : avec 2 armes jusqu'à la vague 5, le « bon » met toutes ses cartes dans une arme, niveau 8 dès
+// la vague 6 ; au-delà du plafond, ni carte de montée, ni lot de coffre, ni achat au marchand pour cette arme. ⚑ Femz
+// [dès la vague, niveau max] ; le niveau 8 (= ARMES_C4.niveauMax) à partir de la dernière ligne.
+ARMES_R1.niveauMax = [[1, 4], [5, 5], [8, 6], [10, 7], [12, 8]];
+/** Niveau écrit maximum d'une arme à la vague n (ARMES_C4.niveauMax quand R1 est éteint). Pure. */
+export function niveauMaxArmeR1(n) {
+  if (!ARMES_R1.actif || !ARMES_R1.niveauMax) return ARMES_C4.niveauMax;
+  const T = ARMES_R1.niveauMax;
+  let m = T[0][1];
+  for (let k = 0; k < T.length; k++) if (n >= T[k][0]) m = T[k][1];
+  return m < ARMES_C4.niveauMax ? m : ARMES_C4.niveauMax;
+}
+/** Armes tenues au plus à la vague n (plafond de R1 ; 6 = les emplacements quand R1 est éteint). Pure. */
+export function plafondArmesR1(n) {
+  const T = ARMES_R1.plafond;
+  let m = 1;
+  for (let k = 0; k < T.length; k++) if (n >= T[k][0]) m = T[k][1];
+  return m;
+}
+// (avant R1, C3 : garantie { niveaux: [2, 4], calendrier: [[2, 3], [4, 4], [8, 6]], cartesArme: 2 } — garantieC3() choisit)
+for (const [v, n] of ARMES_R1.garantie.calendrier) if (n > plafondArmesR1(v)) throw new Error('ARMES_R1 : garantie au-dessus du plafond à la vague ' + v);
+
+// 2. Progression plus lente : courbe d'XP (remplace CARTES_C3.xp.premier / pas : 40 / 50 avant R1) et fragments
+// lâchés par les robots (pickups.dropLoot : chance × chanceMul), prix des niveaux au marchand (× prixMul).
+// Tout est lu à chaque appel (xpNiveauC3, pickups.dropLoot, prixNiveauC6) : actif false / mul 1 = l'avant.
+export const XP_R1 = { actif: true, premier: 40, pas: 60 };
+export const FRAGMENTS_R1 = { chanceMul: 0.5, prixMul: 1.5 }; // prix d'avant R1 (C6) : 80, 120, 180, 270, 405, 608, 912
+
+// 3. Danger : PV de la horde (remplace HORDE_C7.pvRodeur : 10, 14, 24, 32, 40, 48, 56 avant R1, aux vagues 1, 5, 10, 15,
+// 20, 25, 30) et dégâts (HORDE_C7.degats : 0,4, 0,55, 0,6, 0,9, 1,2, 1,5, 1,8 avant R1).
+// Lu à chaque appel par hordePvMul / hordeDegatsMul (région e6:C7) : actif false = la courbe de C7.
+// soinBascule : part des PV max rendue à chaque bascule de vague (remplace HORDE_C7.soins.soinBascule = 0,1 ; null = celle de
+// C7). Femz, 30/11 : AUCUN (« plus de soin de vague, sinon les caches de PV ne servent à rien ») — la survie passe par les
+// bornes de PV (25 / 50 / 75 PV) : `bornes` = bornes posées et repoussées par vague (remplace HORDE_C7.soins.bornes = 7 ;
+// 0 = celles de C7), le levier si le débutant s'effondre.
+export const HORDE_R1 = { actif: true, pvRodeur: [8, 12, 30, 60, 80, 100, 120], degats: [0.12, 0.18, 0.25, 0.6, 1.0, 1.4, 1.8], soinBascule: 0, bornes: 12 }; // bornes 12 : meilleur mesuré (débutant tout qui cherche ses soins : 5/10 à la vague 10, 7 bornes : 3/10) — calibrage final au playtest de Femz
+if (HORDE_R1.pvRodeur.length !== HORDE_C7.vagues.length || HORDE_R1.degats.length !== HORDE_C7.vagues.length) throw new Error('HORDE_R1 : un PV et un dégât par vague-point');
+
+// 6. Coffres rares (Femz : « sensation de rareté et de prestige ») : porteuses (remplace COFFRES_C6.porteuses : vagues
+// 2, 4, 6, puis 8 à 29 avant R1 = 21 porteuses), taille des coffres de porteuse (COFFRES_C6.tailles : p3 0,12, p5 0,03),
+// coffre du boss (ELITES.chestSize : 3 lots au rang 1, 5 dès le rang 2 avant R1), coffre de la capsule de ravitaillement
+// (CHESTS.supplyChest : oui avant R1).
+export const COFFRES_R1 = {
+  actif: true,
+  porteuses: [
+    { from: 3, to: 3, count: 1 },
+    { from: 8, to: 8, count: 1 },
+    { from: 13, to: 13, count: 1 },
+    { from: 19, to: 19, count: 1 },
+    { from: 24, to: 24, count: 1 },
+  ],
+  tailles: { p3: 0.12, p5: 0.03 },
+  boss: { boss1: 3, boss2: 3, boss5: 5, rangBoss5: 5 },
+  ravitaillement: false,
+};
+// Lu à chaque appel : carriersForWave, eliteChestSize, chests.tailleC6, events (capsule) — actif false = l'avant.
+// 4. Robots « sous la carte » en fin de vague (cause trouvée : § E6.R1) — en repli (src/enemies.js, repliF), une foreuse
+// enfouie remonte et un scanner en chute se pose à cette vitesse (m/s) au lieu de courir sous le sol / en l'air.
+export const REPLI_R1 = { actif: true, remontee: 6 };
+
+// 7. Boss des rangs 1 à 4 (vagues 5, 10, 15, 20) : avec moins d'armes et d'objets (points 1, 2, 6), le « bon » mourait au
+// boss de la vague 10 (PV = base × niveau du joueur, calibrés par C2 sur la progression d'avant). Multiplicateurs de PV
+// et de dégâts de ces boss-là seulement — le boss de rang 5 (vague 25) et le boss final (vague 30) sont à C2b / vs-boss :
+// JAMAIS touchés ici (bossR1 rend 1 pour eux).
+export const BOSS_R1 = { actif: true, pvMul: 0.6, degatsMul: 0.6 };
+/** Multiplicateur de R1 du boss de la vague n : k = 0 PV, 1 dégâts ; 1 hors des rangs 1-4 ou R1 éteint. Pure. */
+export function bossR1(n, k) {
+  if (!BOSS_R1.actif || !isBossWave(n) || bossRank(n) >= 5 || n >= PARTIE_C2.vagues) return 1;
+  return k === 0 ? BOSS_R1.pvMul : BOSS_R1.degatsMul;
+}
+
+/** La capsule de ravitaillement lâche-t-elle un coffre ? (CHESTS.supplyChest, sauf R1 qui le retire). Pure. */
+export function coffreRavitaillementR1() {
+  return CHESTS.supplyChest && (!COFFRES_R1.actif || COFFRES_R1.ravitaillement);
+}
+//#endregion e6:R1
+
+//#region e6:U7
+// =====================================================================================================================
+// Refonte d'après VS, chantier U7 (ARCHITECTURE.md § E6.U7) — suite d'U6, retours de Femz du 30/11 : arme de départ en
+// Brut partout ; petit coffre plus long (≈ 3 s, comme la maquette C) ; le HUD sort aussi pendant la pause ; couleurs des
+// niveaux d'arme (HUD, pause, Décryptage, bulle) prises dans l'échelle des 6 raretés (plus de rouge au niveau 8) ;
+// foreuses qui creusent lisiblement (anticipation, plongée accélérée, poussière, mottes, trou) au lieu de couler à plat.
+// =====================================================================================================================
+export const UI_U7 = {
+  actif: true,
+  // ── 1. l'arme de DÉPART (signature de l'agent) est de rareté Brut : étiquette, couleur, cadre, bulle (avant : Divin,
+  // rouge à l'écran Agents). Divin reste aux fusions, Légendaire aux armes évoluées (UI_U6.rarete).
+  depart: RARITY.BRUT,
+  departBulle: 'Brut : l’arme de départ de cet agent.',
+  // ── 2. petit coffre (moins de UI_U6.coffre.gros lots) — chronologie de la maquette C (docs/refonte/propositions,
+  // branche vs-propal, coffre.html : arrivée 0,4 s, palier 0,8 s, ouverture 1,3 s, carte 1,55 s, retournement 2,0 s,
+  // bouton 2,5 s, fin 3,0 s). Un lot Brut : 0,8 + 1,2 + 0,36 (retournement, UI_U6) + 0,64 = 3,0 s.
+  coffrePetit: {
+    ouverture: 0.8, // s : le coffre arrive, puis le 1er palier (Brut)
+    pas: 0.4, // s entre deux paliers
+    eclat: 1.2, // s entre le plus haut palier et le 1er retournement (le coffre s'ouvre, la carte arrive)
+    retourne: 0.35, // s entre deux retournements
+    garde: 0.64, // s après le dernier retournement avant « Prendre »
+  },
+  // ── 3. écrans qui font sortir le HUD, EN PLUS de UI_U6.hud.ecrans (Femz, 30/11 : la pause aussi)
+  hudEcrans: ['pause'],
+  // ── 4. niveau ÉCRIT d'une arme (1 à 8) → rareté dont il prend la couleur (cases du HUD, fiche de pause, Décryptage,
+  // chiffre de la bulle). Avant : HUD_PALIERS (7 couleurs sur les rangs, rouge au niveau 8). Le dernier niveau (8) =
+  // Légendaire, comme UI_U6.rarete.niveauMax ; Divin n'est jamais un niveau (fusions seulement).
+  niveauRarete: [0, 0, 0, 1, 1, 2, 2, 3, 4], // indice = niveau écrit (0 inutilisé)
+  // ── 5. foreuse qui CREUSE (Femz, 30/11 : « des robots qui coulent sous la carte ») — dessin et effets seulement ; la
+  // machine d'états reste celle de § E3.D (src/enemies-e3.js), seules ses deux durées de dessin changent (ci-dessous)
+  foreuse: {
+    digSeconds: 0.6, // s pour disparaître (E3_ROBOTS.foreuse.digSeconds : 0,35)
+    emergeSeconds: 0.45, // s de sortie (E3_ROBOTS.foreuse.emergeSeconds : 0,3)
+    anticipation: 0.22, // part de l'enfouissement où elle se soulève et tremble avant de plonger
+    soulevement: 0.14, // m : hauteur de l'anticipation
+    plongee: 2.4, // exposant de la plongée (> 1 : accélère, ne s'enfonce pas à vitesse constante)
+    depasse: 0.22, // m : à la sortie, elle jaillit au-dessus du sol puis retombe (ressort)
+    tremble: 0.1, // rad : roulis et tangage pendant qu'elle perce (dessin, allure.js)
+    trembleHz: 9, // tremblements par seconde
+    vrille: 14, // rad/s : elle tourne sur elle-même en perçant (une foreuse)
+    poussiere: 0.04, // s entre deux bouffées pendant qu'elle perce (E3_ROBOTS.foreuse.dustEvery sous terre : 0,09)
+    mottesEntree: 8, // mottes de terre (voxels) projetées quand elle commence à percer
+    mottesSortie: 14, // et quand elle jaillit
+    motteCouleur: 0x7a6040, // terre retournée (plus sombre que la poussière, E3_ROBOTS.foreuse.dustColor)
+    trou: { rayon: 0.75, largeur: 0.55, secondes: 1.6, couleur: 0x1c160e }, // trou au sol (anneau épais et sombre)
+    fissure: { rayon: 1.25, secondes: 0.45 }, // anneau de poussière : le sol se fend
+  },
+  // ── 6. bloc du boss du HUD7 (Femz, 30/11) : « BOUCLIER » garde son mot, précédé d'une icône de bouclier en pixels, à
+  // la couleur du libellé (fill: currentColor), tant que les drones-boucliers vivent. Grille 9 × 10 (« # » = pixel
+  // plein) ; un pixel de la grille = 0,0625 rem (2 px à 2560 × 1440, 1 px à 1280 × 720 : pixels entiers).
+  bouclier: {
+    grille: ['.#######.', '#########', '####.####', '####.####', '####.####', '####.####', '.###.###.', '.###.###.', '..#####..', '...###...'],
+    pixelRem: 0.0625,
+  },
+  // ── 7. RYTHME, option B choisie par Femz le 30/11 (docs/refonte/propositions/u7-propositions.md § 6). R1 (région e6:R1)
+  // garde SES leviers : plafond d'armes par vague (ARMES_R1), courbe d'XP (XP_R1), 5 porteuses par partie et plus de coffre
+  // de capsule (COFFRES_R1 : les petits coffres ne viennent donc plus que des élites — le point « petits coffres : élites
+  // seulement » de B est déjà fait par R1). U7 ajoute seulement ce que R1 n'a pas :
+  rythme: {
+    terminal: false, // le terminal du milieu de palier (§ E5.V) ne se pose plus : 6 arrêts de moins par partie
+    // 1 petit coffre de PORTEUSE sur `silencieux` (le 2e, le 4e…) s'ouvre sans écran au ramassage : ses lots sont donnés
+    // tout de suite (bannière). Petit = moins de UI_U6.coffre.gros lots ; boss et rattrapages exclus. 0 : jamais.
+    silencieux: 2,
+    silencieuxBanniere: 'Cache ouverte : {lot}',
+    silencieuxBanniereSecondes: 2.2,
+    // XP plus chère après 5:00 (temps de la partie affiché au HUD) : l'XP gagnée × xpMul, soit ≈ 1 carte sur 4 en moins
+    xpApres: { secondes: 300, xpMul: 0.75 },
+    // une carte « arme nouvelle » au plus toutes les `armeNeuveEcart` s (temps de la partie) depuis la dernière arme
+    // prise (carte, coffre) ; avant : seul le plafond de R1. La nouveauté devient alors un passif (repli de C3).
+    armeNeuveEcart: 90,
+  },
+  // ── 8. MARCHAND (Femz, 30/11 : maquette docs/refonte/propositions/u7-marchand.png) : passifs et réparation au
+  // Décryptage, plus de soin gratuit à l'arrivée (SHOP.repairOnArrival : 25 % avant), terminal retiré (rythme.terminal).
+  // Prix en fragments : premiers chiffres, à régler au playtest de Femz (même ordre que les niveaux d'arme × 1,5 de R1).
+  marchand: {
+    soinArrivee: 0, // part des PV max rendue à l'arrivée (remplace SHOP.repairOnArrival)
+    passifs: {
+      monter: [120, 180, 270, 405], // prix pour passer du niveau n au niveau n + 1 (indice n − 1)
+      neuf: 180, // prix d'un passif nouveau (une place libre)
+      neufs: 2, // passifs nouveaux proposés par visite (tirés à l'ouverture), s'il reste une place
+      parVisite: 1, // niveaux qu'un même passif peut prendre par visite
+    },
+    reparation: { pv: 25, prix: 90 }, // « Réparation » : +25 PV
+    complete: { prixParPv: 4, min: 60 }, // « Réparation complète » : tous les PV qui manquent, au moins `min` fragments
+    textes: {
+      passifs: 'Passifs · ',
+      reparation: 'Réparation',
+      reparer: 'Réparation',
+      reparerTout: 'Réparation complète',
+      pv: 'PV : ',
+      neuf: 'nouveau',
+      niv: 'Niv. ',
+      pvPlein: 'PV au maximum',
+      aucun: 'Aucun passif à améliorer',
+    },
+  },
+  // ── 9. ÉCRAN DE FIN (Femz, 30/11 : maquette u7-fin-colonnes.png) : colonnes « Tenue » (temps de la partie depuis la prise
+  // de l'arme, « prise à m:ss » dessous) et « Dégâts / s » (dégâts ÷ tenue) ; la plus grosse part ET le meilleur dégâts / s
+  // surlignés. Une arme évoluée garde la tenue de l'arme d'origine.
+  fin: { cols: ['Tenue', 'Dégâts / s'], prise: 'prise à {t}', tenueMin: 1, sans: '—' },
+  // ── 10. PLAFOND DE VAGUE (R1, ARMES_R1.niveauMax) ≠ niveau MAX (Femz, 30/11 : « un joueur lambda croira l'arme finie »).
+  // « MAX » seulement au dernier niveau (ARMES_C4.niveauMax, 8) ; une arme bloquée par le plafond de la vague dit quand
+  // elle pourra monter. Décryptage (la seule ligne qui l'affichait) ; cartes, coffre, HUD et fiche ne disent « MAX » qu'au
+  // niveau 8 (ils ne proposent jamais une arme au plafond de la vague).
+  plafond: { suivant: 'NIV. {a} · niveau {b} dès la vague {v}', vague: 'NIV. {a} · max à cette vague', niveau: 'NIV. {a}' },
+  // ── 11. DÉCRYPTAGE « C » (choix de Femz du 01/12, maquette docs/refonte/propositions/u7-decryptage-C.png, sans le
+  // sous-titre ni « Réparation complète ») : QUATRE offres tirées pour la visite parmi ce qui s'achète (un niveau d'arme,
+  // le survoltage d'une arme au niveau max, un niveau de passif tenu, un passif nouveau s'il reste une place), sans
+  // répétition ; « Autres offres » les retire une fois par visite ; « Réparation + » toujours là ; inventaire, PV et
+  // « J'ai fini » en bas. Achat au clic sur la carte (une fois par carte et par visite). Rendu : src/ui-u7.js ; tirage :
+  // src/shop-u7.js. actif false : le Décryptage d'avant (liste d'U6 + étal).
+  decryptage: {
+    actif: true,
+    offres: 4, // cartes par visite
+    relances: 1, // « Autres offres » : nouveaux tirages par visite
+    // poids du tirage (une offre de chaque candidat au plus) : niveau d'arme, survoltage, niveau de passif, passif nouveau
+    poids: { arme: 3, survoltage: 1, passifMonte: 2, passifNeuf: 2 },
+    reparation: { rarete: RARITY.OPTIMISE }, // liseré de rareté posé sur le vert de la carte de réparation
+    textes: {
+      titre: 'Décryptage',
+      niveau: 'NIV. {a} → {b}',
+      nouveau: 'NOUVEAU',
+      survoltage: 'SURVOLTAGE',
+      survoltageGain: 'Dégâts : +{a} % → +{b} %',
+      pris: 'PRIS',
+      manque: 'il manque {n}',
+      reparation: 'Réparation +',
+      reparationTag: '+{n} PV',
+      pv: 'PV : {a} → {b}',
+      pvPlein: 'PV au maximum',
+      autres: 'Autres offres',
+      autresTag: '{n} FOIS',
+      autresGain: '{n} nouvelles offres',
+      autresFini: 'Déjà utilisé',
+      armes: 'Vos armes',
+      passifs: 'Vos passifs',
+      pvLabel: 'PV {a} / {b}',
+      fini: "J'ai fini",
+      aucune: 'Plus rien à acheter',
+    },
+  },
+};
+// ?u7=0 dans l'adresse : le jeu d'avant U7 (planches « avant / après » dans le vrai jeu, tests/u7-planches.mjs)
+if (typeof location !== 'undefined' && /[?&]u7=0(&|$)/.test(location.search)) UI_U7.actif = false;
+if (UI_U7.actif) {
+  PALIERS_VAGUES.explication = 'Le marchand : vos fragments contre des améliorations, des passifs et de la réparation.'; // § E6.U7
+  AGENT_SCREEN.rootTag = RARITIES[UI_U7.depart].name.toUpperCase();
+  AGENT_SCREEN.rootBulle = UI_U7.departBulle;
+  E3_ROBOTS.foreuse.digSeconds = UI_U7.foreuse.digSeconds;
+  E3_ROBOTS.foreuse.emergeSeconds = UI_U7.foreuse.emergeSeconds;
+}
+/**
+ * § E6.U7 : libellé d'une arme au niveau écrit a qui ne peut plus monter à la vague n (run.wave, comme le marchand
+ * et niveauMaxArmeR1) — « MAX » au dernier niveau
+ * (texteMax), sinon le plafond de la vague (R1) et le prochain palier : « NIV. 4 · niveau 5 dès la vague 5 ». Pure.
+ */
+export function libellePlafondU7(a, n, texteMax) {
+  if (!UI_U7.actif || a >= ARMES_C4.niveauMax) return texteMax.replace('{a}', String(a));
+  if (!ARMES_R1.actif || a < niveauMaxArmeR1(n)) return UI_U7.plafond.niveau.replace('{a}', String(a)); // pas au plafond : le niveau seul
+  const T = ARMES_R1.niveauMax || [];
+  for (let k = 0; k < T.length; k++) {
+    if (T[k][0] > n && T[k][1] > a) return UI_U7.plafond.suivant.replace('{a}', String(a)).replace('{b}', String(Math.min(T[k][1], ARMES_C4.niveauMax))).replace('{v}', String(T[k][0]));
+  }
+  return UI_U7.plafond.vague.replace('{a}', String(a));
+}
+/** Rareté (RARITY.*) dont le niveau écrit n d'une arme prend la couleur ; n < 1 : Brut. Pure. */
+export function rareteNiveauArme(n) {
+  const T = UI_U7.niveauRarete;
+  return n < 1 ? 0 : T[n < T.length ? n : T.length - 1];
+}
+//#endregion e6:U7
+
+//#region e6:B3011
+// =====================================================================================================================
+// § E6.B3011 — bugs du playtest du 30/11 (Discord #bugs-windows, KiroSwich), ARCHITECTURE.md § E6.B3011.
+// =====================================================================================================================
+// 1. « Si on enchaîne les clics d'achat dans le menu du marchand, l'audio n'arrive plus à suivre. » Cause : le fichier
+//    de l'achat dure 1,26 s et le son a 3 voix (AUDIO.sounds[SFX.BUY].maxVoices) : du 4e clic rapproché jusqu'à la fin
+//    de la 1re voix, chaque achat était REFUSÉ par la limitation (« voix du son pleines »), en silence. Les sons de
+//    `voler` reprennent désormais leur plus vieille voix (fondu de `fondu` s, aucun clic) : chaque clic sonne, le
+//    plafond de voix tient. L'écart minimal du son (minInterval) reste l'anti-rebond. actif = false : la règle d'avant.
+export const SONS_B3011 = {
+  actif: true,
+  voler: [SFX.BUY, SFX.BUY_DENIED, SFX.UI_CLICK], // sons d'interface (priorité 2) : un clic = un son
+  fondu: 0.012, // s — descente du gain de la voix reprise (sa source finit en silence)
+};
+// 2. « À la vague 10 les ennemis ne droppaient pas de gemmes, puis j'en ai vu apparaître sans raison. » Cause : vague
+//    de boss en prolongation (chrono à 0, boss vivant, § E1.A règle 8 : clock.overtimeLoot = false) et complément
+//    au-delà du plafond de butin (§ E1.S S2, complementLootMul) : ces robots portent EFLAG.NO_LOOT et ne lâchaient RIEN,
+//    sans que rien ne les distingue ; les invocations du boss, elles, lâchaient leurs gemmes. actif = true : un robot
+//    de complément sans butin lâche quand même sa GEMME d'XP (une par robot, comme partout ailleurs) — toujours ni
+//    fragment, ni utilitaire, ni coffre (l'économie du marchand ne change pas). Les autres NO_LOOT (drones-boucliers,
+//    pantins, Purge, purges de fin de vague) ne changent pas. actif = false : la règle d'avant (rien du tout).
+export const BUTIN_B3011 = {
+  actif: true,
+};
+//#endregion e6:B3011
+
+//#region e6:K3011
+// =====================================================================================================================
+// § E6.K3011 — suggestions de KiroSwich (Discord #suggestions, 30/11), tranchées par Femz. ARCHITECTURE.md § E6.K3011.
+// =====================================================================================================================
+// 1. Disques orbitaux : « ils tournent trop près, inutiles tant qu'on n'a pas monté la distance au max ». Orbite plus
+//    large dès le niveau 1 ; les rangs suivants élargissent moins (+0,2 m au lieu de +0,4 m) : la stat « Orbite » monte
+//    toujours aux niveaux écrits 3, 5, 7 et 8 (montées de C4). Avant : 2,6 / 3,0 / 3,4 / 3,8 / 4,2 m (`avant`).
+//    Cartes, coffres et marchand lisent la table : leurs lignes « Orbite » suivent. Lu au chargement.
+export const ORBITE_K3011 = {
+  actif: true,
+  rayons: [3.5, 3.7, 3.9, 4.1, 4.3], // m — rayon de l'orbite aux rangs 1 à 5 de la stat (niveau écrit 1 → 8)
+  avant: WEAPONS[WEAPON.ORBITALS].stats[STAT.AREA].slice(),
+};
+if (ORBITE_K3011.actif) WEAPONS[WEAPON.ORBITALS].stats[STAT.AREA].splice(0, ORBITE_K3011.rayons.length, ...ORBITE_K3011.rayons);
+// 2. Pare-feu : il ne revenait plein qu'une fois vidé — à 1 PV de réserve, il ne revenait jamais (on gagnait à le casser
+//    exprès). Après `delai` s sans dégât, la réserve se remplit PEU À PEU jusqu'au plein : du vide au plein en
+//    recharge × dureeMul s (recharge = la stat de l'objet, 12 s à 1 exemplaire → 8 s ; plus courte avec les niveaux).
+//    Avec le délai : 4 + 8 = 12 s, jamais plus vite que la chute et sa recharge (12 s) — rien à gagner à le casser exprès,
+//    rien de plus fort qu'avant pour un bouclier vidé (jiday : pas d'objet trop fort). Vidé, il revient plein après sa
+//    recharge, comme avant. Lu à chaque image (items.update) : actif = false rend la règle d'avant.
+export const PAREFEU_K3011 = {
+  actif: true,
+  delai: 4, // s sans dégât (bouclier ou PV) avant que la réserve remonte
+  dureeMul: 2 / 3, // durée du vide au plein = recharge de l'objet × dureeMul
+};
+// Textes du Pare-feu (style impersonnel ; seuls ceux-là : les autres descriptions sont réécrites sur vs-textes)
+if (PAREFEU_K3011.actif) {
+  const I = ITEMS[ITEM.SHIELD];
+  const pv = PAREFEU_RESERVE.pv;
+  const d = PAREFEU_K3011.delai;
+  I.desc = `Ajoute un bouclier qui encaisse ${pv} PV de dégâts. Se recharge après ${d} s sans dégât.`;
+  I.detail = `Ajoute un bouclier qui encaisse jusqu’à ${pv} PV de dégâts ; le coup qui le vide est arrêté en entier. Se recharge peu à peu jusqu’au plein après ${d} s sans dégât. Vidé, il revient plein après sa recharge.`;
+}
+//#endregion e6:K3011
+
+//#region e6:DESIGN
+// =====================================================================================================================
+// § E6.DESIGN (ARCHITECTURE.md) — RÈGLES DE DESIGN STRICTES (Femz, 30/11/2026 : « cadres de sélection qui débordent,
+// icônes décalées selon l'état, texte collé en haut d'une ligne, motif de fond visible à travers des panneaux, textes
+// collés sans espace, listes coupées sans barre de défilement, deux chiffres sur une ligne, particules sur un titre,
+// libellés aux centres désalignés »). La garde tests/garde-design.mjs les mesure dans le DOM et sur l'image rendue de
+// chaque écran (tests/garde-design.test.mjs) ; tout chantier d'UI la passe à 0 violation (docs/refonte-vs.md § 0).
+// =====================================================================================================================
+export const DESIGN = {
+  tailles: [[1280, 720], [1366, 768], [1600, 900], [1920, 1080], [2560, 1440]], // px, DPR 1
+  // classes EXPLICITES d'un décor qui a le droit de sortir de sa boîte : l'élément entier, son ::before, son ::after, ses
+  // ombres portées (halo) — rien d'autre n'en a le droit
+  deco: { element: 'sr-deco', avant: 'sr-deco-avant', apres: 'sr-deco-apres', ombre: 'sr-deco-ombre' },
+  decoGlobal: [], // sélecteurs de décor communs à tous les écrans (en plus de ceux de l'écran)
+  // tolérances en px : boîte (confinement, écran), état (boîte identique d'un état à l'autre), icône (même x, centrée),
+  // texteX (bords gauches des textes), centre (bloc de texte, libellé / valeur), chevauche (recouvrement de textes)
+  // homologue (§ E6.U7) : dans une rangée de cartes sœurs, centres verticaux des éléments homologues (icône, nom, badge…)
+  tol: { boite: 1, etat: 0.5, icone: 1, texteX: 1, centre: 2, chevauche: 1, homologue: 1 },
+  opaciteMin: 0.05, // en dessous : invisible
+  flou: 0.5, // part du flou d'une ombre portée comptée dans son étendue visible
+  iconeRapport: 1.6, // icône trouvée seule : largeur ≤ hauteur de la ligne × iconeRapport
+  chevaucheHauteur: 0.5, // deux rectangles de texte sont « sur la même ligne » au-delà de cette part de hauteur commune
+  colle: 0.12, // em : deux mots voisins plus proches que cela sont collés (une espace ≈ 0,25 em)
+  ordinaux: ['e', 'er', 're', 'ème', 'nd', 'nde'], // « 2e », « 1er » : un chiffre suivi de ces lettres est UN mot
+  fondPseudo: 0.5, // un ::before / ::after en position absolue qui peint un fond sur au moins cette part de l'élément = son fond
+  ellipsesPermises: [], // textes où « … » est voulu (aucun : la règle est stricte)
+  pointsTexte: [[0.5, 0.5], [0.2, 0.3], [0.8, 0.3], [0.2, 0.7], [0.8, 0.7]], // points d'un texte sondés (rien devant)
+  etatsParSelecteur: 4, // éléments interactifs survolés et focalisés par sélecteur
+  attenteMs: 1500, // ms au plus pour qu'une transition de survol finisse
+  // panneaux opaques : intérieur (marge px sous le bord) sondé tous les `pas` px ; un pixel « change » au-delà de `ecart`
+  // (0-255, max des trois canaux) ; le panneau est transparent si plus de `part` de ses pixels changent quand tout ce qui
+  // est peint sous lui devient le damier. Panneaux automatiques : boîtes d'au moins aireMin de l'écran.
+  planche: { marge: 12, attenteMs: 400 }, // planches zoomées × 2 : px autour de l'élément, attente de la transition
+  opaque: { marge: 3, grille: 5, aireMin: 0.004, aireMax: 0.5, pas: 3, pointsMax: 6000, ecart: 12, part: 0.02, attenteMs: 120, damier: 'repeating-conic-gradient(#ff00ff 0% 25%, #00ff00 0% 50%) 0 0 / 16px 16px' },
+};
+//#endregion e6:DESIGN
+
+//#region e6:RB
+// =====================================================================================================================
+// § E6.RB — retours B de KiroSwich (30/11, #suggestions), variante 2 choisie par Femz pour les deux (maquettes
+// docs/refonte/propositions/b-*.png) : « j'ai récupéré des bonus, j'ai pas trop compris ce que ça m'a donné » et « les
+// événements pendant les phases, j'ai pas le temps de comprendre pourquoi tel truc s'est enclenché ».
+//   1. Bonus au sol ramassé : un BANDEAU au centre bas (au-dessus de la barre d'action) : nom · ce qu'il donne, un
+//      chiffre par élément, `bandeau.secondes` s ; un bonus à durée allume en même temps sa pilule en haut (qui garde
+//      la durée en secondes).
+//   2. Anomalie (événement de vague) : une FICHE d'alerte à gauche, hors du centre de l'action, tant qu'elle dure —
+//      son nom, une ligne d'action, une barre de durée sans chiffre — et son nom parmi les pilules du haut.
+//      La bannière « ANOMALIE DÉTECTÉE » d'avant n'est plus posée (l'alerte sonore reste).
+// Jamais de pause (multi). Textes impersonnels, un chiffre par ligne, tous construits ici à l'import (src/ui-retours.js
+// n'a ni texte ni nombre en dur). actif = false : le comportement d'avant (bannière, pas de bandeau).
+// =====================================================================================================================
+// Correctif voisin : la pilule d'effet (top 4,125rem) recouvrait la ligne « Initiation : vague N » (top 4,6rem) — ui-pile.css § E6.RB.
+const pctRB = (m) => Math.round((m - 1) * 100);
+const EV_RB = (k) => EVENTS.types.find((t) => t.key === k);
+// Retour de Femz (30/11, sur la 1re planche) : « trop de texte, et pas impersonnel » — le NOM et une seule ligne courte,
+// un chiffre par élément, pas de phrase ; barre de durée SANS chiffre ; rappel du haut : le nom seul.
+export const RETOURS_B = {
+  actif: true,
+  bandeau: {
+    secondes: 2.5, // s d'affichage (temps de jeu ; caché, sans rien oublier, sous un écran de choix)
+    pvMax: 300, // PV de Batterie dont l'élément « PV +N » est préparé à l'import (au-delà : le dernier)
+    pv: 'PV +{n}',
+    separateur: '·',
+  },
+  // éléments de chaque bonus (UTIL.*), un chiffre par élément ; duree : barre lue sur la pilule du haut
+  bonus: {
+    battery: { elements: ['{pv}'], duree: false },
+    magnet: { elements: ['Tout le butin attiré'], duree: false },
+    iem: { elements: ['Robots détruits à l’écran'], duree: false },
+    stun: { elements: ['Robots figés'], duree: true },
+    turbo: { elements: ['Vitesse +' + pctRB(UTILITIES.turbo.speedMul) + ' %', 'Dégâts +' + pctRB(UTILITIES.turbo.dmgMul) + ' %'], duree: true },
+    compute: { elements: ['Fragments +' + UTILITIES.compute.perHit + ' par coup'], duree: true },
+  },
+  barreCrans: 100,
+  fiche: {
+    couleur: '#ff3b3b', // rouge de l'AGI (anomalie)
+    couleurAllie: '#3fe0d0', // cyan de l'agent (ravitaillement)
+  },
+  // par événement (EVENTS.types[].key) : UNE ligne d'action, impersonnelle ; duree : barre (0 : fin inconnue, pas de barre)
+  evenements: {
+    essaim: { action: 'Sortir du couloir des drones', duree: 0 }, // il finit quand ses drones sont sortis de l'écran
+    frappe: { action: 'Sortir des cercles rouges', duree: ((EV_RB('frappe').strikes - 1) * EV_RB('frappe').seconds) / EV_RB('frappe').strikes + EV_RB('frappe').telegraph },
+    panne: { action: 'Repérer les yeux rouges des robots', duree: EV_RB('panne').seconds + 2 * EV_RB('panne').fade },
+    anneau: { action: 'Percer l’anneau de blindés', duree: EV_RB('anneau').seconds + EV_RB('anneau').hold },
+    ravitaillement: { action: 'Ouvrir la capsule au contact', duree: 0 }, // jusqu'à son ouverture ou la fin de la vague
+  },
+};
+// cohérence : un texte par bonus et par événement
+for (const u of UTILITIES.list) if (!RETOURS_B.bonus[u.key]) throw new Error('RETOURS_B : bonus sans texte (' + u.key + ')');
+for (const t of EVENTS.types) if (!RETOURS_B.evenements[t.key]) throw new Error('RETOURS_B : événement sans texte (' + t.key + ')');
+// § E6.RB2 (Femz, 01/12) : gros titres d'annonce en TEXTE PLEIN — la garde de design (tests/garde-design.mjs, règle
+// « titre d'annonce plein ») refuse sur ces éléments un remplissage transparent, un contour de lettre (text-stroke), une
+// copie du texte en pseudo-élément (lettres doublées ou découpées en bandes) et une ombre NETTE décalée (double trait).
+DESIGN.annonces = [
+  '.sr-banner-label', // « Vague N », « Vague N terminée », « BOSS », boss final, révisions, record, Purge, porteur…
+  '.sr-banner-kicker',
+  '.sr-banner-sous',
+  '.sr-countdown', // 3, 2, 1
+  '.sr-gameover .u6-fin-g > h2', // Victoire / Défaite
+  '.sr-gameover .u6-fin-kicker', // « Protocole accompli », « Éclaireur hors service »
+  '.sr-over-vict-l1', // « Initiation réussie », « Protocole accompli »
+  '.sr-over-vict-l2',
+];
+// Femz, 02/12 : « retire Marchand après la vague 4, ça fait du texte inutile » — la piste du palier garde ses segments,
+// sans libellé (ui.js : le libellé de la piste n'est pas affiché quand marchandApres est vide).
+PALIERS_VAGUES.hud.marchandApres = '';
+PALIERS_VAGUES.hud.marchandFin = '';
+//#endregion e6:RB
+
+//#region e6:COFFRE2
+// =====================================================================================================================
+// § E6.COFFRE2 — coffre, suite (Femz, 01/12 : « le coffre n'est pas bien centré — inspire-toi de cette vidéo pour
+// l'animation des coffres et l'UI »).
+//   1. CENTRAGE (codé) : les images du coffre (assets/ui/coffre-u6, 512 × 512) ont le coffre plus bas que leur centre
+//      (≈ 10 % de l'image) et un peu de côté ; le cercle, lui, est centré sur la boîte de l'image. On décale l'image
+//      (left / top, une fois par tirage, jamais par image) pour que la boîte des pixels opaques du coffre FERMÉ tombe au
+//      centre de la boîte (donc du cercle, donc de l'axe de l'écran) ; le coffre ouvert garde le même décalage (le
+//      corps ne bouge pas, seul le couvercle s'ouvre). Décalages MESURÉS sur les images (seuil alpha ci-dessous) par
+//      tests/e6-coffre2-centrage.test.mjs, en fraction de l'image : { taille de coffre (1, 3, 5 lots) : [dx, dy] }.
+//   2. Nouvelle animation et UI du coffre : MAQUETTES seulement (docs/refonte/propositions/coffre-v2-*), bâties sur les
+//      valeurs mesurées dans les fichiers du jeu de référence (docs/refonte/references/megabonk/analyse-rea.md, branche
+//      vs-ref-megabonk) ; rien de codé dans le jeu avant le choix de Femz. Réglages ci-dessous (COFFRE2.fenetre …).
+// actif = false : le jeu d'avant (image non décalée).
+// =====================================================================================================================
+export const COFFRE2 = {
+  centrage: {
+    actif: true,
+    tolerancePx: 1, // écart admis (px écran) entre l'axe de l'écran, le cercle et le coffre
+    seuilAlpha: 20, // pixel « opaque » de l'image du coffre : alpha > seuil (0-255)
+    // décalage à APPLIQUER à l'image (fraction de sa taille) = centre de l'image − centre de la boîte opaque du coffre fermé.
+    // Boîtes mesurées (px de l'image 512, alpha > seuilAlpha, bords exclusifs) : 1 lot x 122-383, y 175-443 ; 3 lots
+    // x 123-398, y 181-430 ; 5 lots x 127-391, y 168-455 (les six raretés ont la même boîte ; ouvert : même bas et même
+    // bord gauche, le couvercle monte). Après décalage, le couvercle ouvert reste dans l'image (haut ≥ 31 px).
+    image: 512,
+    boites: { 1: [122, 175, 383, 443], 3: [123, 181, 398, 430], 5: [127, 168, 391, 455] }, // [x0, y0, x1, y1]
+  },
+};
+// 2. MAQUETTES (lues par docs/refonte/propositions/outils/coffre-v2.mjs ; reprises telles quelles si Femz en choisit une).
+// Clés d'animation : [instant (s), valeur] ; le coffre bouge en IMAGES FRANCHES (COFFRE2.images par seconde, pixel).
+COFFRE2.images = 15; // i/s des déformations du coffre (écrasement, étirement, tremblement) : 2-3 images franches par geste
+COFFRE2.fenetre = {
+  ouverture: 0.5, // s : la fenêtre grandit (courbe en S « circulaire », depuis echelle0)
+  echelle0: 0.5,
+  bouton: 0.35, // s : le bouton Ouvrir apparaît
+  verrou: 0.5, // s : saisie verrouillée (bouton grisé) — contre le clic réflexe en plein combat
+};
+COFFRE2.arrivee = {
+  // échelle du coffre qui arrive, avec rebond ; puis une oscillation de rotation qui s'amortit
+  echelle: [[0, 0.17], [0.25, 0.3], [0.42, 1.08], [0.55, 0.95], [0.7, 1]],
+  oscille: [0.25, 0.65], // s
+  oscilleDeg: 9,
+};
+COFFRE2.attente = { boucle: 1.4, debut: 0.42, fin: 1.0, deg: 1.5 }; // tremblement en attente : ±deg par image franche, puis repos
+COFFRE2.ouvrir = {
+  // au clic : écrasé, puis étiré quand le couvercle part, puis retour (échelle Y du coffre)
+  echelleY: [[0, 1], [0.1, 0.8], [0.18, 0.79], [0.26, 1.25], [0.4, 1]],
+  couvercle: 0.2, // s : image « ouvert »
+  premierPalier: 0.4, // s après le clic : 1er palier (Brut)
+};
+COFFRE2.paliers = {
+  pas: 0.3, // s par rareté franchie (Brut → Divin : 6 paliers = 1,8 s)
+  traits: [1, 2, 3, 5, 7, 9], // faisceaux de lumière allumés au palier r : le palier se COMPTE
+  largeur: [1.4, 1.6, 1.8, 2, 2.2, 2.4], // rem : largeur d'un faisceau en haut (il part étroit de l'ouverture du coffre)
+  demiAngle: [0, 12, 20, 30, 40, 50], // degrés, de l'axe au faisceau le plus penché
+  longueur: [0.8, 0.84, 0.88, 0.92, 0.96, 1], // fraction de la hauteur de l'ouverture au haut de la scène
+  alpha: 0.5, // faisceaux transparents, qui s'additionnent (cœur plus clair)
+  mobile: [0.35, 0.5, 0.65, 0.8, 0.95, 1.1], // le trait « mobile » (large, au centre) grossit à chaque palier
+  rebond: [[0, 1], [0.05, 0.73], [0.083, 1.25], [0.2, 0.92], [0.3, 1]], // échelle Y du coffre à chaque palier
+  gerbe: 8, // carrés de pixel lancés à chaque palier
+  gerbeVie: 0.28, // s
+  gerbeRem: [2.5, 5], // distance
+};
+// fragments (notre monnaie) qui jaillissent de l'ouverture pendant la montée et la roulette, puis retombent
+COFFRE2.fragments = { n: 10, periode: 1.1, ecart: 6, hauteur: 9, gravite: 7 }; // s ; rem (écart latéral, hauteur, chute)
+// coup de zoom de la scène (vue de face : un coup d'échelle) : creux à `creux` s, retour en `retour` s
+COFFRE2.zoom = { creux: 0.07, palier: { echelle: 0.045, retour: 0.2 }, revelation: { echelle: 0.2, retour: 0.33 } };
+// roulette : des icônes de la rareté obtenue défilent au-dessus du coffre, plus longtemps si c'est plus rare
+COFFRE2.roulette = { pas: 0.06, duree: [0.8, 1.1, 1.4, 1.8, 2.2, 2.6], echelle: 0.7 };
+COFFRE2.revelation = {
+  duree: 0.35, // s : gerbe finale (commune à toutes les raretés : la rareté est déjà dite par les traits)
+  eclats: 15,
+  anneaux: 2, // anneaux de 0,2 s
+  anneauVie: 0.2,
+  couleur: '#ffd36b', // or de la gerbe finale (notre or Légendaire éclairci)
+  rayonsDegS: 15, // rayons qui tournent derrière l'objet
+  attente: 0.1, // s avant que l'objet grossisse
+  grossit: 1.75, // l'objet grossit d'un coup, puis revient à 1 (lissage exponentiel, taux par rareté, 1/s)
+  retour: [2.4, 2, 1.7, 1.4, 1.2, 1],
+  fin: 1.0, // s après la révélation : les boutons
+  texte: { echelle0: 1.25, duree: 0.35, decale: 0.12 }, // chaque texte arrive l'un après l'autre, de ×1,25 à ×1
+};
+// boutons : couleur = rôle (jaune = prendre, rouge = bannir) ; survol SANS grossir (règle de design « invariance d'état »,
+// § E6.DESIGN : la boîte ne change pas) — le jeu de référence grossit de 5 %, pas nous : couleur plus claire seulement
+COFFRE2.boutons = { prendre: '#f4f050', bannir: '#ff3b3b' };
+COFFRE2.variantes = {
+  // A « fenêtre centrale » : un lot à la fois (montée, roulette, révélation, Prendre / Bannir, lot suivant) ; arsenal
+  // et stats de chaque côté ; solo : le jeu est figé
+  A: { tient: 0.45, appui: 0.12, sortie: 0.3, lotSuivant: 0.3 },
+  // B « panneau du joueur » : fenêtre à droite, la partie continue à gauche (multi) ; UNE montée jusqu'à la rareté du
+  // meilleur lot, puis tous les lots en liste ; Bannir vise le lot choisi, Prendre prend le reste
+  B: { decale: 0.09, tient: 0.9, appui: 0.12, sortie: 0.45, focus: 0.4 },
+};
+// décalage de l'image (fraction) par taille de coffre, tiré des boîtes : [dx, dy]
+COFFRE2.centrage.decalage = {};
+for (const t of Object.keys(COFFRE2.centrage.boites)) {
+  const [x0, y0, x1, y1] = COFFRE2.centrage.boites[t];
+  const m = COFFRE2.centrage.image / 2;
+  COFFRE2.centrage.decalage[t] = [(m - (x0 + x1) / 2) / COFFRE2.centrage.image, (m - (y0 + y1) / 2) / COFFRE2.centrage.image];
+}
+// 3. LE COFFRE V2 DANS LE JEU (Femz, 01/12 : variante A, traitement 3 « Rareté et matière », kit UI pixel § E6.KIT).
+// Code : src/ui-coffre2.js + src/ui-coffre2.css (écran), chests.js (un lot à la fois : prendreLotV2 / bannirLotV2),
+// progression.js (charges de Bannir : celles des cartes, boutique C11), damage.js (agent protégé), main.js (actions).
+// actif = false : le coffre C d'U6 (le jeu d'avant).
+COFFRE2.v2 = {
+  actif: true,
+  focusDefaut: 'prendre', // à la révélation, le repère de sélection est sur Prendre
+  glisse: 0.1, // s : glissade du repère d'un bouton à l'autre
+  pouls: 0.7, // s : pulsation du repère (va-et-vient)
+  entreeSautePas: true, // Femz, 01/12 : Entrée NE passe PAS la roulette (elle n'agit que sur le bouton qui a le focus)
+  protection: true, // multi : l'agent qui ouvre est protégé jusqu'au dernier choix (dès aujourd'hui, en solo aussi)
+  // mise en scène (rem) : hauteur de la scène, boîte de l'image du coffre, centre du coffre (fraction de la scène), bouche
+  // (d'où partent les faisceaux, fraction de la boîte au-dessus du centre), hauteur et taille de l'objet révélé
+  mise: { sceneH: 21, boite: 14, yFrac: 0.66, bouche: 0.1, objetYFrac: 0.3, objetRem: 8, mobileRem: 4, rouleEchelle: 0.7 },
+  sortie: 0.3, // s : l'objet pris ou banni s'efface
+  lotSuivant: 0.3, // s : pause avant la montée du lot suivant
+  textes: {
+    arsenal: 'ARSENAL', armes: 'Armes', passifs: 'Passifs', stats: 'STATS',
+    niv: 'NIV {n}', vague: 'VAGUE\n{n}',
+    lots1: '1 LOT', lotsN: '{n} LOTS', titreFerme: 'CACHE', ligneFerme: 'Ouvrir pour révéler les lots',
+    monte: 'LA RARETÉ MONTE', banni: 'BANNI',
+    ouvrir: 'OUVRIR', prendre: 'PRENDRE', bannir: 'BANNIR',
+    familles: ['SURVIE', 'DÉGÂTS', 'ZONE', 'MOBILITÉ', 'RAMASSAGE'],
+  },
+};
+//#endregion e6:COFFRE2
+
+//#region e6:CAM3P
+// =====================================================================================================================
+// § E6.CAM3P — caméra à la 3e PERSONNE (Femz, 01/12 : « passer la caméra en 3e personne, façon Megabonk » ; puis : « la 3P
+// REMPLACE la vue actuelle à la souris, le mode LoL (Vue fixe) reste à côté »). Principes repris de la référence
+// (docs/refonte/references/megabonk/analyse-rea.md § 3 et § 6.3), chiffres refaits à NOTRE échelle (héros 1,8 m, rôdeur,
+// arène de 120 m, boss final de 12 m) :
+//   • caméra derrière l'agent, souris = lacet + tangage (bornés), AUCUN retard de suivi en marche (la cible est le héros à
+//     chaque image ; seul le rattrapage des sauts de § E5.AB.10 reste : dash et téléportations sans coupure sèche) ;
+//   • molette = distance bornée ; ouverture (FOV) réglable dans Paramètres ; léger recul pendant le boss final ;
+//   • décor entre la caméra et l'agent rendu transparent (tramage en gros pixels, la DA pixel) ; distance raccourcie en
+//     ≈ 0,1 s quand le bord de l'arène coupe la vue ;
+//   • secousses en 3 familles (dégât subi, explosion, annonce) avec une recharge entre deux secousses de dégât ; tirs et
+//     morts de robots ne secouent PAS la vue 3P (une secousse par tir rendrait la vue illisible et donne la nausée) ;
+//   • à-coup d'atterrissage (bond du Bastion).
+// Le CHAMP DE JEU (apparitions, retours, repli, tireurs « visibles ») reste celui de l'ancienne Caméra libre pour le même
+// lacet : l'équilibrage ne change pas avec la vue (ARCHITECTURE.md § E6.CAM3P, « Champ de jeu »).
+// =====================================================================================================================
+export const CAM3P = {
+  cle: '3p', // clé du réglage « Déplacement » (game.settings.deplacement)
+  defaut: '3p', // ⚑ Femz : valeur par défaut (profil neuf) — sur la branche vs-cam3p seulement, tant qu'il n'a pas joué
+  // ordre et libellés des choix du réglage « Déplacement » (clés d'avant gardées : réglages enregistrés)
+  choix: [
+    { key: '3p', label: '3e personne' },
+    { key: 'clavier', label: 'Vue fixe (LoL)' },
+    { key: 'souris', label: 'Ancienne vue' }, // ⚑ sécurité tant que Femz n'a pas joué la 3P (l'ancienne « Caméra libre »)
+  ],
+  aides: {
+    '3p': 'La souris oriente la caméra derrière l’agent, ZQSD pour avancer.',
+    souris: 'Ancienne caméra libre : vue de haut qui tourne à la souris.',
+  },
+  url: { param: 'cam', valeur: '3p' }, // ?cam=3p : la 3P posée au chargement, comme un choix dans Paramètres (tests compris)
+  // Cadrage : le PIVOT (point visé) est au-dessus des pieds de l'agent ; l'œil est à `distance` du pivot, incliné de
+  // `tangage` sous l'horizontale ; l'axe optique est relevé pour que le pivot tombe à `heroBas` de la demi-hauteur SOUS le
+  // centre de l'écran : le centre (réticule) regarde devant l'agent, l'agent est dans le tiers bas.
+  pivot: 1.6, // m au-dessus du sol (héros : 1,8 m)
+  heroBas: 0.18, // part de la demi-hauteur de l'écran sous le centre (0,3 : les pieds tombaient sur le HUD du bas)
+  distance: { defaut: 8.5, min: 4.5, max: 14, cran: 0.75 }, // m ; molette : un cran = `cran` m (en avant = plus près)
+  tangage: { defaut: 30, min: 16, max: 62 }, // ° sous l'horizontale (souris vers le bas = la vue plonge)
+  sensibilite: { lacet: 0.12, tangage: 0.09 }, // ° par px de movementX / movementY, × le réglage « Sensibilité » (§ E5.AG)
+  // ouverture VERTICALE (°), réglage « Champ de vision » (Paramètres → Commandes) ; 72° ≈ 105° à l'horizontale en 16:9.
+  // Défaut choisi pour la horde (mesures au § E6.CAM3P, 1920 × 1080) : à 72°, le sol se voit ≈ 3 m DERRIÈRE l'agent (les
+  // cercles d'attaque des boss autour de lui restent lisibles) et le cône de tir de 120° tient entier à 6 m, tandis qu'un
+  // rôdeur à 10 m mesure ≈ 50 px de haut (≈ 1,6 × l'ancienne vue de haut) ; à 60° on ne voit que 2,5 m derrière, à 90° et
+  // plus le rôdeur redevient aussi petit que dans l'ancienne vue.
+  fov: { defaut: 72, min: 55, max: 100, pas: 1 },
+  obstruction: {
+    bord: 1.5, // m — l'œil reste à cette distance en deçà du bord de l'arène (falaises) : sinon la distance raccourcit
+    raccourcir: 30, // 1/s — la distance rejoint la distance libre : clamp01(dt × 30), ≈ 0,1 s (référence)
+    rallonger: 6, // 1/s — et revient plus doucement (pas de pompage le long d'un mur)
+    distanceMin: 2.5, // m — jamais plus près
+  },
+  // Décor entre la caméra et l'agent : tramé (gros pixels de `pixel` px, matrice de Bayer 4 × 4) dans un cylindre de
+  // `rayon` m autour du segment œil → pivot, jusqu'à `garde` m avant l'agent ; il garde `reste` de ses pixels.
+  fondu: { rayon: 1.5, bord: 0.6, garde: 0.8, reste: 0.25, pixel: 4 },
+  boss: { recul: 4 }, // m ajoutés à la distance tant que le boss final est dans l'arène (camera.ZOOM_PLAFOND > 0)
+  // Secousses en 3 familles (force × enveloppe : montée puis descente, bruit lissé à `frequence` Hz). Une demande remplace
+  // la secousse en cours de sa famille si elle est au moins aussi forte. deplacement : m dans le plan de l'écran par unité
+  // de force ; rotation : ° de lacet et de tangage ; roulis : °.
+  secousses: {
+    degat: { force: 0.75, frequence: 14, montee: 0.05, descente: 0.25, deplacement: 0.12, rotation: 0.3, roulis: 0 },
+    explosion: { force: 1, frequence: 10, montee: 0.05, descente: 1.0, deplacement: 0.1, rotation: 0.7, roulis: 0.45 },
+    annonce: { force: 0.25, frequence: 9, montee: 0.5, descente: 2.0, deplacement: 0.03, rotation: 0.5, roulis: 0.5 },
+    recharge: 0.25, // s entre deux secousses de dégât (300 robots qui touchent ne font pas trembler sans fin)
+    reference: { explosion: 0.5, annonce: 0.7 }, // trauma accordé qui donne la force pleine (kamikaze 0,5 ; arrivée du boss 0,7)
+    joueurMul: 0.5, // explosions de NOS armes (roquettes…) : moitié de force
+  },
+  atterrissage: { amplitude: 0.3, retour: 7, suivi: 12 }, // m d'œil abaissé ; retombée et suivi (1/s), d'après la référence
+  reticule: { taillePx: 14, alpha: 0.55 },
+};
+REGLAGES.deplacement = CAM3P.choix; // ordre : 3e personne, Vue fixe (LoL), ancienne vue
+REGLAGES.deplacementDefaut = CAM3P.defaut;
+REGLAGES.libelles.fov3p = 'Champ de vision';
+REGLAGES.aides.fov3p = 'Ouverture de la vue en 3e personne.';
+REGLAGES.aides.sensibilite = 'Vitesse de la caméra à la souris, du curseur en Vue fixe.'; // § E5.AG, 3e personne comprise
+for (const k of ['defaut', 'min', 'max']) if (!(CAM3P.fov[k] > 0 && CAM3P.fov[k] < 170)) throw new Error('CAM3P.fov.' + k);
+if (CAM3P.tangage.min <= Math.atan(CAM3P.heroBas * Math.tan((CAM3P.fov.max * Math.PI) / 360)) * (180 / Math.PI)) throw new Error('CAM3P : tangage.min trop bas (axe optique au-dessus de l’horizontale)');
+//#endregion e6:CAM3P

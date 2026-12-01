@@ -26,6 +26,9 @@
 //   Blindé v2     tourne deux fois plus vite, charge annoncée par un trait.                      rev0 = cap de la manœuvre
 //   Kamikaze v2   son explosion arme les kamikazes voisins.
 //   Réparateur v2 pose une bulle-bouclier (E.shield, durée E.rev1 — pour TOUS les types) au lieu de soigner.
+//   § E6.C8 : Rôdeur v3 enchaîne deux bonds (ai1 = bonds enchaînés) ; Blindé v3 frappe le sol en fin de charge (HAZ.STRIKE) ;
+//   Kamikaze v3 explose même détruit (enemies-e3.onDeathF ; state K_BOOM = mèche arrivée à son terme) ; Foreuse v2 :
+//   éclats en couronne (salveRadialeF) ; les autres révisions neuves sont dans src/enemies-e3.js.
 // E.glow : visée du tireur, mèche du kamikaze, impulsion du réparateur, soin reçu (rôdeur, drone, blindé).
 import * as THREE from 'three';
 import {
@@ -52,9 +55,10 @@ import {
   SFX,
   WORLD,
   enemyRevision,
-  waveHpMul,
 } from './config.js';
+import { PURGE_ETAT } from './config.js'; // § E6.C2b : gel et recul affaiblis pendant la Purge
 import { CHESTS } from './config.js'; // § E2.C : élite porteuse
+import { soinReparateurMul } from './config.js'; // § E6.C7 : soin du réparateur au rythme des PV de la horde
 import { CARRY, CARRY_SCALE } from './config.js'; // § E3.K : survivants reportés (veille, fusion des excédents)
 import { REPLI } from './config.js'; // § E4.F : repli puis retour des survivants
 import { CONFORT_FLASHS as CF } from './config.js'; // § E5.X5 (audit C12) : réglage « Flashs »
@@ -150,6 +154,7 @@ const S_MOVE = 1; // tireur, réparateur : se place
 const S_AIM = 2; // tireur : vise, immobile, la lueur monte
 const K_CHASE = 0; // kamikaze : fonce
 const K_FUSE = 1; // kamikaze : mèche allumée
+const K_BOOM = 2; // § E6.C8 : kamikaze dont la mèche est arrivée à son terme (posé juste avant sa mort : il s'autodétruit)
 // Manœuvre d'une révision (drone : piqué ; rôdeur : bond ; blindé : charge) — E.state de ces trois types, lu aussi par
 // src/anim/allure.js (mêmes valeurs).
 const M_NONE = 0;
@@ -219,6 +224,13 @@ const CHARGE = revision('charge');
 const BULLE = revision('bulle');
 const OBUS = revision('obus');
 const FLAQUE = revision('flaque');
+//#region e6:C8
+const REBOND = revision('rebond'); // § E6.C8 : rôdeurs v3
+const ONDE = revision('onde'); // § E6.C8 : blindés v3
+let rebonds = 0; // bonds enchaînés (rôdeurs v3)
+let ondes = 0; // ondes posées en fin de charge (blindés v3)
+let eclatsTires = 0; // éclats tirés en couronne (foreuses v2)
+//#endregion e6:C8
 const rev = new Uint8Array(ENEMY_COUNT); // révision de chaque type pour la vague en cours (0 = v1)
 const turnNow = new Float32Array(ENEMY_COUNT); // vitesse de rotation effective (blindé v2 : × turnMul)
 const maneuver = new Uint8Array(ENEMY_COUNT); // 1 = type dont E.state est une manœuvre M_* (cap figé pendant qu'elle dure)
@@ -355,7 +367,7 @@ let suspended = 0;
 let mergedTotal = 0; // corps absorbés par mergeExcessF depuis le reset
 let suspendedTotal = 0; // robots mis en veille au dernier setSuspended(true)
 const pend = new Int32Array(ENEMY_COUNT);
-const F_CARRY_STRIP = EFLAG.TRANSIT | EFLAG.WALL | EFLAG.SHIELD_DRONE | EFLAG.GUARD | EFLAG.PRIORITY;
+const F_CARRY_STRIP = EFLAG.TRANSIT | EFLAG.WALL | EFLAG.SHIELD_DRONE | EFLAG.GUARD | EFLAG.PRIORITY | EFLAG.PANTIN; // § E6.BOSS : pantins
 // § E4.F : repli puis retour. eyeMode : 0 yeux normaux, 1 veille (CARRY.sleepEyeGain), 2 repli (REPLI.eyeGain). Les
 // compteurs sont des entiers (inspect) ; les flottants du repli vivent dans E.retT et dans RF (§ V : aucun flottant
 // emballé par image).
@@ -369,6 +381,20 @@ const tallOf = new Float64Array(ENEMY_COUNT); // hauteur + survol du type (bord 
 const RF = new Float64Array(3); // [0] extinction des tirs en vol restante (s), [1] sa durée totale, [2] dt de l'image (repliF)
 const VB = new Float64Array(14); // [12], [13] § E5.AB.12 : demi-profondeur vers le BAS (champ de jeu ; visible, marge du tireur déduite) — perspective : plus courte que vers le haut ; // champ de jeu de l'image : cible x, z, droite x, z, haut x, z, demi-largeur, demi-profondeur, sol par m de hauteur ; § E5.M : demi-largeur, demi-profondeur basse et haute VISIBLES (zoom), marge du tireur déduite (et sa hauteur, en haut)
 const PF = new Float64Array(2); // héros x, z de l'image (lu par repliF)
+//#region e6:R1
+// § E6.R1 point 4 : en repli, une foreuse enfouie remonte et un scanner en chute se pose (E.ai1 → 0) — avant R1, l'un
+// courait SOUS la carte (décalage figé à −1,5 m) et l'autre dans les airs pendant toute la fin de vague
+import { REPLI_R1 } from './config.js';
+//#region e6:FLUX
+import { FLUX, GRID as GRID_FLUX } from './config.js'; // § E6.FLUX : contournement des obstacles
+import * as flux from './flux.js';
+const FLUX_INV = 1 / GRID_FLUX.cellSize;
+const FLUX_DIM = GRID_FLUX.dim;
+const OMB = new Uint8Array(CAP); // 1 : le robot ne voit pas le héros, il suit le champ (relu au cap, étape 6)
+//#endregion e6:FLUX
+const RR1 = new Float64Array([REPLI_R1.actif ? 1 : 0, REPLI_R1.remontee]); // [actif, m/s]
+const radiusOf = new Float64Array(ENEMY_COUNT); // rayon de surface de chaque type (rempli avec tallOf)
+//#endregion e6:R1
 const RP = new Float64Array(7); // REPLI en flottants : marge, budget, visée, × vitesse, plafond, poids du bord, demi-tour (rad/s)
 
 // Compteurs de la partie (lus par inspect ; écrits une fois par événement)
@@ -392,7 +418,8 @@ const F_TRANSIT = EFLAG.TRANSIT;
 const F_WALL = EFLAG.WALL;
 const F_GUARD = EFLAG.GUARD;
 const F_SHIELD = EFLAG.SHIELD_DRONE; // drone-bouclier du boss (§ E1.D) : il tient sa place sur l'orbite SHIELDRING (angle dans E.rev0)
-const F_EVENT = F_TRANSIT | F_WALL | F_GUARD | F_SHIELD;
+const F_PANTIN = EFLAG.PANTIN; // § E6.BOSS : pantin du Marionnettiste — immobile ici, sa place est écrite par boss.js (S6)
+const F_EVENT = F_TRANSIT | F_WALL | F_GUARD | F_SHIELD | F_PANTIN;
 const F_HEADING = F_TRANSIT | F_WALL; // cap imposé
 const EV_ESSAIM = EVENTS.types.find((e) => e.key === 'essaim');
 const EV_ANNEAU = EVENTS.types.find((e) => e.key === 'anneau');
@@ -433,6 +460,7 @@ const pVZ = new Float32Array(PCAP);
 const pR = new Float32Array(PCAP);
 const pDmg = new Float32Array(PCAP);
 const pLife = new Float32Array(PCAP);
+const pCause = new Uint8Array(PCAP); // § E6.C8 : cause du coup (CAUSE.TIR ; éclats des foreuses v2 : CAUSE.FOREUSE)
 let pCount = 0;
 let peakProjectiles = 0; // occupation maximale du pool des tirs ennemis (mesure : § E1.B)
 let modeles = 0; // types de robots dont le modèle Blender est posé (setModeles)
@@ -458,6 +486,7 @@ export function init(context) {
   RP[5] = REPLI.edgeBias;
   RP[6] = REPLI.turnRate;
   for (let t = 0; t < ENEMY_COUNT; t++) tallOf[t] = ENEMIES.types[t].height + (ENEMIES.types[t].hover || 0);
+  for (let t = 0; t < ENEMY_COUNT; t++) radiusOf[t] = ENEMIES.types[t].radius; // § E6.R1
 
   for (let t = 0; t < ENEMY_COUNT; t++) {
     const T = ENEMIES.types[t];
@@ -662,6 +691,8 @@ function buildDroneShadow() {
 export function reset() {
   E.count = 0;
   E.aliveCount = 0;
+  flux.reset(); // § E6.FLUX : le champ suivra le héros de la nouvelle partie
+  OMB.fill(0);
   eyeMode = 0; // § E4.F
   retreatTotal = 0;
   retreatLate = 0;
@@ -687,6 +718,9 @@ export function reset() {
   bubblePulses = 0;
   bubbled = 0;
   puddles = 0;
+  rebonds = 0; // § E6.C8
+  ondes = 0;
+  eclatsTires = 0;
   peakProjectiles = 0;
   COUPS_MELEE.fill(0); // § E5.AC
   CT[7] = -1e9;
@@ -788,6 +822,7 @@ export function spawn(type, x, z, hpMul, dmgMul) {
   E.alive[i] = 1;
   E.state[i] = 0;
   E.flags[i] = 0;
+  E.leve[i] = 0; // § E6.BOSS : un pantin réutilise un emplacement : il repart au sol
   E.mod[i] = 0; // § E3.A : modificateur d'élite (posé par elites.assignF)
   E.gen[i] = 0; // § E3.D : génération d'un mini-rôdeur du diviseur (posée par enemies-e3.onDeathF après le spawn)
   E.mod[i] = 0;
@@ -795,6 +830,7 @@ export function spawn(type, x, z, hpMul, dmgMul) {
   E.merged[i] = 0;
   E.sus[i] = 0;
   E.ent[i] = 0; // § E4.F.4
+  E.gemme[i] = 0; // § E6.B3011
   E.uid[i] = E.nextUid++;
   E.aliveCount++;
   E.aliveByType[type]++;
@@ -887,6 +923,18 @@ function repliF(i, t) {
   let dr = Math.atan2(dx, dz) - E.rot[i];
   dr -= Math.round(dr / TWO_PI) * TWO_PI;
   E.rot[i] += dr > step ? step : dr < -step ? -step : dr;
+  //#region e6:R1
+  // § E6.R1 : foreuse enfouie (ai1 < 0) → elle remonte ; scanner en chute (ai1 > 0) → il se pose (allure lit E.ai1)
+  // (foreuse et scanner SEULEMENT : pour le poseur et le diviseur, E.ai1 a un autre sens)
+  if ((t === FOREUSE_T || t === ENEMY.SCANNER) && RR1[0] === 1) {
+    const h = E.ai1[i];
+    if (h !== 0) {
+      const pas = RR1[1] * dt;
+      E.ai1[i] = h < 0 ? (h + pas < 0 ? h + pas : 0) : h - pas > 0 ? h - pas : 0;
+      if (t === FOREUSE_T) E.radius[i] = radiusOf[t]; // rayon de surface (enfouie, il était réduit)
+    }
+  }
+  //#endregion e6:R1
   return hover[t] > 0 ? RESOLVE.SKIP : RESOLVE.OBST; // rochers seulement (un drone survole), jamais le bord de l'arène
 }
 
@@ -929,6 +977,20 @@ export function update(dt) {
   const RECUP = E.recup; // § E5.X8 (E8)
   const cellStart = grid.cellStart, cellCount = grid.cellCount, items = grid.items;
   const px = P.x, pz = P.z;
+  //#region e6:FLUX
+  // § E6.FLUX : case du héros (entiers), champ recalculé s'il en a changé
+  const fluxOn = FLUX.actif;
+  if (fluxOn) {
+    let hcx = ((px - GRID_FLUX.min) * FLUX_INV) | 0;
+    let hcz = ((pz - GRID_FLUX.min) * FLUX_INV) | 0;
+    hcx = hcx < 0 ? 0 : hcx > FLUX_DIM - 1 ? FLUX_DIM - 1 : hcx;
+    hcz = hcz < 0 ? 0 : hcz > FLUX_DIM - 1 ? FLUX_DIM - 1 : hcz;
+    if (!flux.construit()) flux.construire(world.obstacles, world.obstacleCount);
+    flux.PAS[0] = dt;
+    flux.suivre(hcz * FLUX_DIM + hcx);
+  }
+  const FOMBRE = flux.OMBRE, FDX = flux.DIRX, FDZ = flux.DIRZ;
+  //#endregion e6:FLUX
   const fouleR2 = FOULE_R2[0]; // § E5.P (B1)
   const frozen = debug.areEnemiesFrozen();
   const flashStep = dt / FX.flash.seconds;
@@ -1078,14 +1140,42 @@ export function update(dt) {
         tz = dz / d;
       }
       const k = SPEED[i] * SLOW[i];
-      ux = tx;
-      uz = tz;
+      //#region e6:FLUX
+      // § E6.FLUX : (gx, gz) = direction de MARCHE ; (tx, tz) reste la direction du héros (visée, tirs, charges).
+      // Un robot au sol qui ne voit pas le héros suit le champ de flux.
+      let gx = tx;
+      let gz = tz;
+      let ombre = 0;
+      if (fluxOn && hover[t] === 0) {
+        let fcx = ((xi - GRID_FLUX.min) * FLUX_INV) | 0;
+        let fcz = ((zi - GRID_FLUX.min) * FLUX_INV) | 0;
+        fcx = fcx < 0 ? 0 : fcx > FLUX_DIM - 1 ? FLUX_DIM - 1 : fcx;
+        fcz = fcz < 0 ? 0 : fcz > FLUX_DIM - 1 ? FLUX_DIM - 1 : fcz;
+        const fc = fcz * FLUX_DIM + fcx;
+        if (FOMBRE[fc] === 1 && (FDX[fc] !== 0 || FDZ[fc] !== 0)) {
+          gx = FDX[fc];
+          gz = FDZ[fc];
+          ombre = 1;
+        }
+      }
+      OMB[i] = ombre;
+      //#endregion e6:FLUX
+      ux = gx;
+      uz = gz;
       let chase = true;
       // Robot d'événement (§ E1.C) : son drapeau décide à la place de son type (special = le type ne joue pas).
       let special = false;
       const ev = FLAGS[i] & F_EVENT;
       if (ev !== 0) {
-        if ((ev & F_TRANSIT) !== 0) {
+        if ((ev & F_PANTIN) !== 0) {
+          // § E6.BOSS : pantin — aucune volonté propre (ni marche, ni manœuvre, ni tir) ; boss.js le place au bout de son fil
+          wx = 0;
+          wz = 0;
+          AI0[i] = 0;
+          rush = true;
+          chase = false;
+          special = true;
+        } else if ((ev & F_TRANSIT) !== 0) {
           // essaim en transit : droit devant, à vitesse × speedMul ; il passe à travers la meute
           const a = REV0[i];
           ux = Math.sin(a);
@@ -1168,7 +1258,18 @@ export function update(dt) {
             } else if (!RODEUR_FIGE && d2 > 1e-6) REV0[i] = Math.atan2(tx, tz);
             chase = false;
           } else if (st === M_GO) {
-            if (TIMER[i] <= 0) {
+            if (TIMER[i] <= 0 && rev[RODEUR_T] >= 2 && AI1[i] < REBOND.rebonds && P.alive) {
+              // § E6.C8 : rôdeur v3 — il enchaîne un autre bond (même accroupi, même trait, cap repris vers le joueur)
+              AI1[i] += 1;
+              STATE[i] = M_WARN;
+              TIMER[i] = BOND.crouch;
+              if (d2 > 1e-6) REV0[i] = Math.atan2(tx, tz);
+              rebonds++;
+              chase = false;
+              ARGF[F_X] = xi;
+              ARGF[F_Z] = zi;
+              audio.playF(SFX.ANNONCE_SOL);
+            } else if (TIMER[i] <= 0) {
               STATE[i] = M_NONE;
               CD[i] = BOND.cooldown;
               RECUP[i] = X8[0]; // § E5.X8 (E8) : récupération après le bond
@@ -1186,6 +1287,7 @@ export function update(dt) {
           } else if (CD[i] <= 0 && d <= BOND.triggerDist && d >= BOND.minDist && P.alive) {
             STATE[i] = M_WARN;
             TIMER[i] = BOND.crouch;
+            AI1[i] = 0; // § E6.C8 : aucun bond enchaîné encore
             REV0[i] = Math.atan2(tx, tz);
             chase = false;
             ARGF[F_X] = xi; // § E5.Q ter (Femz, 21/11) : l'accroupi du rôdeur v2 s'annonce comme les traits au sol
@@ -1339,7 +1441,7 @@ export function update(dt) {
               }
             }
             chase = false;
-          } else if (CD[i] <= 0 && d <= RANGED.maxRange && d2 > 1e-6 && P.alive && visible) {
+          } else if (CD[i] <= 0 && d <= RANGED.maxRange && d2 > 1e-6 && P.alive && visible && ombre === 0) { // § E6.FLUX : caché, il contourne d'abord
             // § E5.M (B12) : il ne commence sa visée que s'il est dans le champ visible (hors écran : il approche)
             STATE[i] = S_AIM;
             TIMER[i] = RANGED.windup;
@@ -1376,6 +1478,7 @@ export function update(dt) {
           if (left <= 0) {
             // Fin de la mèche. Dans cet ordre : il meurt D'ABORD (sinon sa propre explosion le toucherait), puis explose.
             detonations++;
+            STATE[i] = K_BOOM; // § E6.C8 : il s'autodétruit (onDeathF ne le fait pas exploser une 2e fois)
             damage.killEnemy(i, SELF_DESTRUCT_FLAGS);
             // Intégration : spareType = kamikaze (un groupe ne s'autodétruit plus ; robotDmg remonté à 10 dans config).
             damage.explode(xi, zi, BOOM.radius, BOOM.robotDmg, BOOM.playerDmg * MUL[i], DMG_SRC.KAMIKAZE, DMG.NO_CRIT, FXK.KAMIKAZE, BOOM.trauma, BOOM.punch, 0, ENEMY.KAMIKAZE, CAUSE.EXPLOSION);
@@ -1397,8 +1500,8 @@ export function update(dt) {
           if (whole > Math.floor(before)) audio.playStep(SFX.KAMIKAZE_BEEP, xi, zi);
           // § E5.X5 (Réduits) : plus de clignotement 6 → 18 Hz ; la lueur MONTE en continu jusqu'à l'explosion (les bips gardent le rythme)
           GLOW[i] = CF.reduits ? BOOM.glowMin + (1 - BOOM.glowMin) * (1 - left * FUSE_INV) : phase - whole < BOOM.blinkDuty ? 1 : BOOM.glowMin;
-          wx = tx * k * BOOM.fuseSpeedMul;
-          wz = tz * k * BOOM.fuseSpeedMul;
+          wx = gx * k * BOOM.fuseSpeedMul; // § E6.FLUX
+          wz = gz * k * BOOM.fuseSpeedMul;
           chase = false;
           break;
         }
@@ -1428,6 +1531,7 @@ export function update(dt) {
                 CD[i] = CHARGE.every;
                 RECUP[i] = X8[0]; // § E5.X8 (E8) : récupération après la charge
                 X8_COMPTES[0]++;
+                if (rev[BLINDE_T] >= 2) ondeF(i); // § E6.C8 : blindé v3 — il frappe le sol (cercle annoncé autour de lui)
               } else {
                 const v = CHARGE_V * SLOW[i];
                 wx = hx * v;
@@ -1458,7 +1562,7 @@ export function update(dt) {
               break;
             }
           }
-          let f = (hx * tx + hz * tz - ALIGN_MIN) * ALIGN_INV;
+          let f = (hx * gx + hz * gz - ALIGN_MIN) * ALIGN_INV; // § E6.FLUX : aligné sur sa direction de marche
           if (f < 0) f = 0;
           ux = hx;
           uz = hz;
@@ -1514,9 +1618,13 @@ export function update(dt) {
             if (f > 1) f = 1;
             f *= -retreatMul[t];
           }
-          const s = strafeMul[t] * AI0[i];
-          const mx = tx * f - tz * s;
-          const mz = tz * f + tx * s;
+          let s = strafeMul[t] * AI0[i];
+          if (ombre === 1) { // § E6.FLUX : caché derrière un obstacle, il le contourne (ni recul ni pas de côté)
+            f = 1;
+            s = 0;
+          }
+          const mx = gx * f - gz * s;
+          const mz = gz * f + gx * s;
           const m2 = mx * mx + mz * mz;
           if (m2 > 1e-8) {
             const inv = 1 / Math.sqrt(m2);
@@ -1526,8 +1634,8 @@ export function update(dt) {
           wx = mx * k;
           wz = mz * k;
         } else {
-          wx = tx * k;
-          wz = tz * k;
+          wx = gx * k; // § E6.FLUX
+          wz = gz * k;
         }
       }
       //#region e5:X8-lot8
@@ -1736,6 +1844,17 @@ export function update(dt) {
         // § E5.X8 (E8) : récupération — cap figé
       } else if (dx * dx + dz * dz > 1e-6) {
         let want = Math.atan2(dx, dz);
+        //#region e6:FLUX
+        if (OMB[i] === 1 && t !== DRONE_T) {
+          // § E6.FLUX : caché, il regarde où il marche (sa case de départ de l'image suffit)
+          let fcx = ((X[i] - GRID_FLUX.min) * FLUX_INV) | 0;
+          let fcz = ((Z[i] - GRID_FLUX.min) * FLUX_INV) | 0;
+          fcx = fcx < 0 ? 0 : fcx > FLUX_DIM - 1 ? FLUX_DIM - 1 : fcx;
+          fcz = fcz < 0 ? 0 : fcz > FLUX_DIM - 1 ? FLUX_DIM - 1 : fcz;
+          const fc = fcz * FLUX_DIM + fcx;
+          if (FDX[fc] !== 0 || FDZ[fc] !== 0) want = Math.atan2(FDX[fc], FDZ[fc]);
+        }
+        //#endregion e6:FLUX
         if (t === DRONE_T) want -= AI0[i] * WEAVE.yaw;
         const tr = turnNow[t];
         if (tr > 0) {
@@ -1791,7 +1910,7 @@ function healPulse(i) {
     healPick[p] = j;
   }
   if (n === 0) return 0;
-  const amount = HEAL.amount * waveHpMul(run.wave > 1 ? run.wave : 1);
+  const amount = HEAL.amount * soinReparateurMul(run.wave > 1 ? run.wave : 1); // § E6.C7 : suit les PV de la horde
   for (let q = 0; q < n; q++) {
     const j = healPick[q];
     healedHp[0] += heal(j, amount);
@@ -1913,9 +2032,61 @@ export function spawnProjectile(x, z, vx, vz, radius, dmg, life) {
   pR[k] = radius;
   pDmg[k] = dmg;
   pLife[k] = life;
+  pCause[k] = CAUSE.TIR; // § E6.C8
   if (pCount > peakProjectiles) peakProjectiles = pCount;
   return k;
 }
+
+//#region e6:C8
+/**
+ * § E6.C8 — blindé v3 : à la fin de sa charge, une onde centrée sur lui (HAZ.STRIKE sans obus : cercle annoncé qui se
+ * remplit en ONDE.annonce s, puis explosion qui ne blesse que le joueur). Entier en argument. Écrit ARGF.
+ */
+function ondeF(i) {
+  ARGF[F_X] = E.x[i];
+  ARGF[F_Z] = E.z[i];
+  ARGF[F_DX] = ONDE.radius;
+  ARGF[F_DZ] = 0;
+  ARGF[F_SX] = E.x[i];
+  ARGF[F_SZ] = E.z[i];
+  ARGF[F_T] = ONDE.annonce;
+  ARGF[F_V] = ONDE.dmg * E.mul[i];
+  if (hazards.CAUSE_SUIVANTE) hazards.CAUSE_SUIVANTE[0] = CAUSE.CHARGE;
+  if (hazards.addF(HAZ.STRIKE) >= 0) ondes++;
+  else if (hazards.CAUSE_SUIVANTE) hazards.CAUSE_SUIVANTE[0] = 0;
+}
+
+/**
+ * § E6.C8 — couronne de `n` tirs ennemis (foreuse v2) : centre ARGF F_X, F_Z ; F_DX vitesse (m/s), F_DZ rayon d'un tir,
+ * F_V dégâts (finaux), F_T durée de vie (s), F_SX angle du 1er tir (rad), F_SZ distance au centre où ils naissent (m).
+ * Cause CAUSE.FOREUSE. Un son. Rend le nombre de tirs partis (pool plein : moins).
+ */
+export function salveRadialeF(n) {
+  const x = ARGF[F_X];
+  const z = ARGF[F_Z];
+  const v = ARGF[F_DX];
+  const r = ARGF[F_DZ];
+  const dmg = ARGF[F_V];
+  const life = ARGF[F_T];
+  const a0 = ARGF[F_SX];
+  const o = ARGF[F_SZ];
+  let fired = 0;
+  for (let q = 0; q < n; q++) {
+    const a = a0 + (q / n) * TWO_PI;
+    const sx = Math.sin(a);
+    const sz = Math.cos(a);
+    const k = spawnProjectile(x + sx * o, z + sz * o, sx * v, sz * v, r, dmg, life);
+    if (k < 0) break;
+    pCause[k] = CAUSE.FOREUSE;
+    fired++;
+  }
+  if (fired > 0) {
+    eclatsTires += fired;
+    audio.play(SFX.ENEMY_SHOT, x, z);
+  }
+  return fired;
+}
+//#endregion e6:C8
 
 function removeProjectile(k) {
   const last = --pCount;
@@ -1929,6 +2100,7 @@ function removeProjectile(k) {
     pR[k] = pR[last];
     pDmg[k] = pDmg[last];
     pLife[k] = pLife[last];
+    pCause[k] = pCause[last]; // § E6.C8
   }
 }
 
@@ -1974,7 +2146,7 @@ export function updateProjectiles(dt) {
       const dz = P.z - (z0 + sz * t);
       const rr = pR[k] + P.rayonDegats; // § E5.N (B5) : rayon de dégâts du héros (était P.radius)
       if (dx * dx + dz * dz < rr * rr) {
-        if (damage.hitPlayer(pDmg[k], HURT.PROJECTILE, x1, z1, CAUSE.TIR) > 0) removeProjectile(k); // § E5.Q : seuls les tireurs tirent
+        if (damage.hitPlayer(pDmg[k], HURT.PROJECTILE, x1, z1, pCause[k]) > 0) removeProjectile(k); // § E5.Q : cause du tir (CAUSE.TIR ; § E6.C8 : CAUSE.FOREUSE pour les éclats)
       }
     }
   }
@@ -2018,6 +2190,7 @@ export function applySlowF(i) {
   if (E.slow[i] === 0) return; // § E3.C : étourdi par la Décharge — un ralentissement ne le relève pas
   let f = factor;
   if (E.type[i] === BOSS_T) f = 1 - (1 - f) * BOSS.slowResist;
+  if (PURGE_ETAT[0] < 1) f = 1 - (1 - f) * PURGE_ETAT[0]; // § E6.C2b : pendant la Purge, le gel faiblit chaque minute (hors Purge : inchangé, au bit près)
   const floor = COMMON.slowFloor;
   let s = E.slow[i] < f ? E.slow[i] : f;
   if (s < floor) s = floor;
@@ -2042,7 +2215,7 @@ export function applyKnockbackF(i) {
   const dirZ = ARGF[F_DZ];
   const impulse = ARGF[F_V];
   if (!debug.isKnockbackEnabled()) return;
-  const k = impulse * massInv[E.type[i]];
+  const k = impulse * massInv[E.type[i]] * PURGE_ETAT[0]; // § E6.C2b : le recul faiblit pendant la Purge (1 hors Purge)
   const kx = dirX * k;
   const kz = dirZ * k;
   if (!Number.isFinite(kx) || !Number.isFinite(kz)) return;
@@ -2601,6 +2774,7 @@ export function inspect(out) {
   out.bubblePulses = bubblePulses;
   out.bubbled = bubbled;
   out.puddles = puddles;
+  out.c8 = { rebonds, ondes, eclats: eclatsTires }; // § E6.C8 : rôdeurs v3, blindés v3, foreuses v2 (le reste : e3.inspect)
   //#region e5:AC-contact
   const cm = COUPS_MELEE;
   out.coupsMelee = { gestes: cm[0], portes: cm[1], rates: cm[2], tenus: cm[3], sons: cm[4], eclairs: cm[5], manoeuvres: cm[6] }; // § E5.AC

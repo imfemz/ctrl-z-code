@@ -1,5 +1,5 @@
 // PLAN ADDICTIF, ÉTAPE 4, CHANTIER B : le hub « Noyau » (ARCHITECTURE.md § E4.B) — ouvert depuis l'écran titre, quatre
-// onglets : Agents (ouvre l'écran Agents : grille et fiches, src/ui.js et src/ui-agents-fiche.js), Collection (74 cases, « ? » tant que rien n'est
+// onglets : Agents (ouvre l'écran Agents : une page, src/ui.js et src/ui-agents.js), Collection (74 cases, « ? » tant que rien n'est
 // vu, fiche à droite), Succès (tous, progression chiffrée), Déblocages (achats en Cycles, API du chantier A).
 //
 // Règles : tout est du DOM, construit UNE fois par build() (à l'init de ui.js), rempli à l'ouverture et après chaque
@@ -17,6 +17,9 @@ import { SKIN_UI } from './config.js'; // skins (tâche 5)
 import { SUCCES_RECOMPENSE } from './config.js'; // § E5.E.5 : boîte de la récompense d'un succès
 import { EVOLUTION_UI } from './config.js'; // § E5.W : « niv. max » de la recette
 import { CAUSE_COUNT, CAUSE_GROUPE, RETOURS_GUIDE } from './config.js'; // § E5.Q : morts par cause (fiche d'un robot)
+//#region e6:C11 — imports (§ E6.C11 : boutique permanente, catégorie en tête de l'onglet Déblocages)
+import { BOUTIQUE_C11, ligneC11 } from './config.js';
+//#endregion e6:C11
 
 const T = HUB.textes;
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -712,6 +715,7 @@ export function pourQui(key) {
 
 function buildDeblocages(box) {
   const fermees = lireFermees();
+  buildAmeliorationsC11(box, fermees); // § E6.C11
   const keys = Object.keys(META.prix).sort((a, b) => META.prix[a] - META.prix[b] || a.localeCompare(b));
   for (const C of DEBLOCAGES.categories) {
     const sec = el('div', 'sr-hub-cat');
@@ -767,7 +771,9 @@ function buildDeblocages(box) {
     select(items[TAB_DEBLOCAGES].length - 1, false);
     reinitialiser();
   });
-  box.appendChild(resetBtn);
+  const piedC11 = el('div', 'sr-hub-c11-pied'); // § E6.C11 : « Tout rembourser » à côté de « Réinitialiser »
+  piedC11.append(rembBtnC11(), resetBtn);
+  box.appendChild(piedC11);
   navDeblocages();
 }
 
@@ -776,9 +782,9 @@ function navDeblocages() {
   const C3 = HUB.colonnes.deblocages;
   resetNav(TAB_DEBLOCAGES);
   fixe[TAB_DEBLOCAGES] = -1; // § E5.E.5 : la navigation est reconstruite, ses indices changent
-  let r = 0;
+  let r = navAmeliorationsC11(0); // § E6.C11 : la catégorie des améliorations, en tête
   for (const cat of cats) {
-    const vide = cat.cartes.length === 0;
+    const vide = cat.cartes.length === 0 || !D.meta.contenuEnVente(); // § E6.C11 : contenu passé aux succès → caché
     cat.sec.style.display = vide ? 'none' : ''; // Cosmétiques : cachée tant qu'elle est vide
     if (vide) continue;
     cat.grille.style.display = cat.ouvert ? '' : 'none';
@@ -792,6 +798,7 @@ function navDeblocages() {
     }
     r += Math.ceil(cat.cartes.length / C3);
   }
+  if (BOUTIQUE_C11.actif) pushNav(TAB_DEBLOCAGES, C11.remb, r, { kind: 'rembourser', idx: -1, cls: C11.rembCls }); // § E6.C11
   pushNav(TAB_DEBLOCAGES, resetBtn, r, { kind: 'reset', idx: -1, cls: 'sr-btn sr-hub-reset' });
   clampSel(TAB_DEBLOCAGES);
 }
@@ -821,6 +828,7 @@ export function fill(v, fresh) {
   if (fresh) {
     zone = 'tabs';
     resetEtape = 0;
+    C11.rembEtape = 0; // § E6.C11
     fixe.fill(-1); // § E5 noyau-selection : rien de fixé à l'ouverture…
     // l'onglet Agents ouvre l'écran Agents : jamais l'onglet ouvert à l'ouverture du Noyau (Collection à sa place)
     tab(Number.isInteger(v.tab) && v.tab !== TAB_AGENTS ? v.tab : tabIdx !== TAB_AGENTS ? tabIdx : TAB_COLLECTION, false);
@@ -1100,6 +1108,7 @@ function fillSucces() {
 }
 
 function fillDeblocages() {
+  fillAmeliorationsC11(); // § E6.C11 (peut reconstruire la navigation : à faire avant de relire items)
   D.meta.forSale(forSaleList);
   for (const cat of cats) {
     let ok = 0;
@@ -1171,6 +1180,7 @@ export function tab(t, sound) {
   }
   if (sound && change) D.audio.play(D.SFX.UI_CLICK);
   resetEtape = 0;
+  C11.rembEtape = 0; // § E6.C11
   if (view) {
     fillDeblocages();
     paintSel();
@@ -1184,6 +1194,10 @@ function select(k, scroll) {
   if (!(k >= 0 && k < list.length)) return;
   if (sel[tabIdx] !== k && list[k].kind !== 'reset' && resetEtape > 0) {
     resetEtape = 0;
+    fillDeblocages();
+  }
+  if (sel[tabIdx] !== k && list[k].kind !== 'rembourser' && C11.rembEtape > 0) {
+    C11.rembEtape = 0; // § E6.C11 : quitter « Tout rembourser » le désarme
     fillDeblocages();
   }
   sel[tabIdx] = k;
@@ -1237,7 +1251,9 @@ export function confirm() {
     paintSel();
   }
   if (tabIdx === TAB_DEBLOCAGES) {
-    if (it.kind === 'cat') return basculer(cats.find((c) => c.key === it.key));
+    if (it.kind === 'cat') return basculer(it.key === C11.cat.key ? C11.cat : cats.find((c) => c.key === it.key)); // § E6.C11
+    if (it.kind === 'amelio') return entreeAmelioC11(it.idx); // § E6.C11 : achète ; au rang max, désactive / réactive
+    if (it.kind === 'rembourser') return rembourserC11();
     return it.kind === 'reset' ? reinitialiser() : acheter(it.idx);
   }
   if (tabIdx === TAB_SUCCES && it.kind === 'filtre') return setFiltre(it.idx, true);
@@ -1313,7 +1329,231 @@ export function inspect(out = {}) {
   };
   out.categories = cats.map((c) => ({ key: c.key, label: c.label, visible: c.sec.style.display !== 'none', ouvert: c.ouvert, compte: c.compte.textContent, cartes: c.cartes.map((n) => venteCards[n].key) }));
   out.familles = HUB.familles.map((f) => f.key);
+  out.c11 = inspectC11(); // § E6.C11
   return out;
 }
+
+//#region e6:C11
+// § E6.C11 (G14) : la boutique permanente, catégorie dépliable EN TÊTE de l'onglet Déblocages (même carte que le contenu,
+// .sr-hub-vente, + .sr-hub-amelio). Une carte = une amélioration : rang (crans), une ligne « Maintenant », une ligne
+// « Au rang n », le prix, « Améliorer » ; « Désactiver / Réactiver » dès le 1er rang. Un outil « après succès » est CACHÉ
+// tant que son succès n'est pas fait (G18 : une mécanique apparaît quand elle est débloquée). Achat : actions.hubBuy
+// ('boutique:<clé>', sons et rafraîchissement de main.js) ; désactivation et remboursement : meta, puis fill ici.
+const TC = BOUTIQUE_C11.textes;
+const C11 = { cat: null, cartes: [], remb: null, rembEtape: 0, rembCls: 'sr-btn sr-hub-remb', visibles: '' };
+
+function crans(n) {
+  const box = el('div', 'sr-hub-amelio-crans');
+  for (let k = 0; k < n; k++) box.appendChild(el('span', 'sr-hub-amelio-cran'));
+  return box;
+}
+
+function buildAmeliorationsC11(box, fermees) {
+  const sec = el('div', 'sr-hub-cat sr-hub-cat-amelio');
+  const cat = { key: 'amelio', label: TC.categorie, sec, head: null, chev: null, compte: null, grille: null, cartes: [], ouvert: !fermees.has('amelio') };
+  const head = D.pressable(el('button', 'sr-hub-cat-tete'), () => {
+    if (!D.actions.hubGuard()) return;
+    const k = items[TAB_DEBLOCAGES].findIndex((x) => x.node === head);
+    zone = 'grid';
+    if (k >= 0) sel[TAB_DEBLOCAGES] = k;
+    basculer(cat);
+  });
+  cat.head = head;
+  cat.chev = el('span', 'sr-hub-cat-chev');
+  cat.compte = el('span', 'sr-num sr-hub-cat-compte', '');
+  head.append(cat.chev, el('span', 'sr-hub-cat-nom', TC.categorie), cat.compte);
+  cat.grille = el('div', 'sr-hub-vitrine');
+  sec.append(head, cat.grille);
+  box.appendChild(sec);
+  C11.cat = cat;
+  const L = BOUTIQUE_C11.ameliorations;
+  for (let i = 0; i < L.length; i++) {
+    const A = L[i];
+    const card = el('div', 'sr-hub-vente sr-hub-amelio sr-facet');
+    card.dataset.key = 'boutique:' + A.key;
+    const haut = el('div', 'sr-hub-vente-haut');
+    const ic = el('span', 'sr-hub-vente-ic');
+    ic.appendChild(icone(A.icone));
+    const id = el('div', 'sr-hub-vente-id');
+    const sorte = el('div', 'sr-hub-vente-sorte', '');
+    id.append(sorte, el('div', 'sr-hub-vente-nom', A.nom));
+    haut.append(ic, id);
+    const cr = crans(A.rangs);
+    const desc = el('div', 'sr-hub-vente-desc', A.desc);
+    const now = el('div', 'sr-hub-amelio-ligne', '');
+    const next = el('div', 'sr-hub-amelio-ligne sr-hub-amelio-next', '');
+    const etat = el('div', 'sr-hub-vente-etat', '');
+    const bas = el('div', 'sr-hub-vente-bas');
+    const prix = el('span', 'sr-num sr-hub-vente-prix sr-montant', '');
+    const btn = D.button(TC.acheter, 'sr-btn sr-hub-vente-btn', () => {
+      if (!D.actions.hubGuard()) return;
+      viser(card);
+      acheterC11(i);
+    });
+    const bascule = D.button(TC.desactiver, 'sr-btn sr-hub-amelio-off', () => {
+      if (!D.actions.hubGuard()) return;
+      viser(card);
+      basculerC11(i);
+    });
+    bas.append(prix, btn);
+    card.append(haut, cr, desc, now, next, etat, bas, bascule);
+    cat.grille.appendChild(card);
+    C11.cartes.push({ A, card, sorte, crans: cr.children, now, next, etat, prix, btn, btnLabel: btn.querySelector('.sr-btn-label'), bascule, basculeLabel: bascule.querySelector('.sr-btn-label'), cls: 'sr-hub-vente sr-hub-amelio sr-facet', visible: true });
+  }
+}
+
+function viser(node) {
+  const k = items[TAB_DEBLOCAGES].findIndex((x) => x.node === node);
+  zone = 'grid';
+  if (k >= 0) select(k, false);
+}
+
+function rembBtnC11() {
+  C11.remb = D.button(TC.rembourser, C11.rembCls, () => {
+    if (!D.actions.hubGuard()) return;
+    viser(C11.remb);
+    rembourserC11();
+  });
+  return C11.remb;
+}
+
+/** Navigation : en-tête des améliorations, puis ses cartes visibles (si dépliée), à partir de la rangée r. Rend la suivante. */
+function navAmeliorationsC11(r) {
+  const cat = C11.cat;
+  const on = BOUTIQUE_C11.actif;
+  cat.sec.style.display = on ? '' : 'none';
+  C11.remb.style.display = on ? '' : 'none';
+  if (!on) return r;
+  cat.grille.style.display = cat.ouvert ? '' : 'none';
+  cat.chev.textContent = cat.ouvert ? '▾' : '▸';
+  cat.head.setAttribute('aria-expanded', cat.ouvert ? 'true' : 'false');
+  pushNav(TAB_DEBLOCAGES, cat.head, r++, { kind: 'cat', key: cat.key, cls: 'sr-hub-cat-tete' + (cat.ouvert ? ' sr-ouvert' : '') });
+  if (!cat.ouvert) return r;
+  const C3 = HUB.colonnes.deblocages;
+  let j = 0;
+  for (let i = 0; i < C11.cartes.length; i++) {
+    const c = C11.cartes[i];
+    if (!c.visible) continue;
+    pushNav(TAB_DEBLOCAGES, c.card, r + Math.floor(j / C3), { kind: 'amelio', key: c.card.dataset.key, idx: i, cls: c.cls });
+    j++;
+  }
+  return r + Math.ceil(j / C3);
+}
+
+const fmtRang = (t, a, b) => t.replace('{a}', a).replace('{b}', b).replace('{n}', a);
+
+/** Remplit les cartes ; une visibilité changée (succès fait, boutique allumée / éteinte) reconstruit la navigation. */
+function fillAmeliorationsC11() {
+  if (!C11.cat) return;
+  const M = D.meta;
+  let vis = BOUTIQUE_C11.actif ? '1' : '0';
+  vis += M.contenuEnVente() ? '1' : '0';
+  let fait = 0;
+  let total = 0;
+  const solde = M.getCycles();
+  for (let i = 0; i < C11.cartes.length; i++) {
+    const c = C11.cartes[i];
+    const A = c.A;
+    c.visible = M.ameliorationOuverte(A.key);
+    vis += c.visible ? '1' : '0';
+    c.card.style.display = c.visible ? '' : 'none';
+    if (!c.visible) continue;
+    const r = M.rangAmelioration(A.key);
+    const max = r >= A.rangs;
+    const actif = M.ameliorationActive(A.key);
+    const p = M.prixAmelioration(A.key);
+    fait += r;
+    total += A.rangs;
+    c.sorte.textContent = TC.sorte + ' · ' + fmtRang(TC.rang, r, A.rangs);
+    for (let k = 0; k < c.crans.length; k++) c.crans[k].className = 'sr-hub-amelio-cran' + (k < r ? ' sr-plein' : '');
+    c.now.textContent = TC.maintenant + (r > 0 ? ligneC11(A, r) : TC.aucun);
+    c.next.textContent = max ? TC.max : fmtRang(TC.prochain, r + 1, A.rangs) + ligneC11(A, r + 1);
+    c.prix.style.visibility = max ? 'hidden' : '';
+    if (!max) setMontant(c.prix, p);
+    c.btn.style.display = max ? 'none' : '';
+    c.btn.disabled = max;
+    c.bascule.style.display = r > 0 ? '' : 'none';
+    c.basculeLabel.textContent = actif ? TC.desactiver : TC.activer;
+    c.etat.textContent = r > 0 && !actif ? TC.desactivee : !max && solde < p ? T.tropPauvre : '';
+    c.etat.style.display = c.etat.textContent ? '' : 'none';
+    let cls = 'sr-hub-vente sr-hub-amelio sr-facet';
+    if (max) cls += ' sr-debloque';
+    else if (solde < p) cls += ' sr-pauvre';
+    if (r > 0 && !actif) cls += ' sr-hub-amelio-eteinte';
+    c.cls = cls;
+  }
+  C11.cat.compte.textContent = fait + ' / ' + total + TC.compte;
+  if (vis !== C11.visibles) {
+    C11.visibles = vis;
+    navDeblocages();
+  }
+  for (const it of items[TAB_DEBLOCAGES]) if (it.kind === 'amelio') it.cls = C11.cartes[it.idx].cls;
+  const n = M.remboursable();
+  C11.remb.querySelector('.sr-btn-label').textContent = C11.rembEtape > 0 ? TC.rembourserConfirm.replace('{n}', montant(n, fmt(n))) : n > 0 ? TC.rembourser : TC.rembourserRien;
+  C11.remb.disabled = n <= 0;
+  const itR = items[TAB_DEBLOCAGES].find((x) => x.kind === 'rembourser');
+  if (itR) itR.cls = C11.rembCls + (C11.rembEtape > 0 ? ' sr-hub-remb-arme' : '');
+}
+
+function rafraichirC11() {
+  fill(view, false);
+}
+
+function acheterC11(i) {
+  const c = C11.cartes[i];
+  const r = D.actions.hubBuy('boutique:' + c.A.key); // sons, stockage et rafraîchissement : main.js (meta.buy)
+  if (r !== META_BUY.OK) {
+    flipRefus = !flipRefus;
+    c.prix.classList.remove('sr-refus-a', 'sr-refus-b');
+    c.prix.classList.add(flipRefus ? 'sr-refus-a' : 'sr-refus-b');
+  }
+  return r;
+}
+
+function basculerC11(i) {
+  const v = D.meta.basculerAmelioration(C11.cartes[i].A.key);
+  if (v === null) return null;
+  D.audio.play(v ? D.SFX.UI_OPEN : D.SFX.UI_CLICK);
+  rafraichirC11();
+  return v;
+}
+
+/** Entrée sur une carte : achète le rang suivant ; au rang maximum, désactive / réactive. */
+function entreeAmelioC11(i) {
+  const c = C11.cartes[i];
+  if (D.meta.prixAmelioration(c.A.key) < 0) return basculerC11(i);
+  return acheterC11(i);
+}
+
+/** « Tout rembourser » : 1er appui = confirmation (le montant), 2e = remboursement (son du déblocage). */
+function rembourserC11() {
+  if (D.meta.remboursable() <= 0) return false;
+  if (C11.rembEtape === 0) {
+    C11.rembEtape = 1;
+    D.audio.play(D.SFX.UI_CLICK);
+    fillDeblocages();
+    paintSel();
+    return false;
+  }
+  C11.rembEtape = 0;
+  const n = D.meta.rembourserBoutique();
+  D.audio.play(D.SFX.UNLOCK);
+  rafraichirC11();
+  return n;
+}
+
+function inspectC11() {
+  if (!C11.cat) return null;
+  return {
+    visible: C11.cat.sec.style.display !== 'none',
+    ouvert: C11.cat.ouvert,
+    compte: C11.cat.compte.textContent,
+    cartes: C11.cartes.filter((c) => c.visible).map((c) => ({ key: c.A.key, sorte: c.sorte.textContent, now: c.now.textContent, next: c.next.textContent, prix: c.prix.textContent, etat: c.etat.textContent, bascule: c.bascule.style.display === 'none' ? '' : c.basculeLabel.textContent, cls: c.cls })),
+    remb: C11.remb.querySelector('.sr-btn-label').textContent,
+    rembEtape: C11.rembEtape,
+    contenuVisible: cats.some((c) => c.sec.style.display !== 'none'),
+  };
+}
+//#endregion e6:C11
 
 export { TAB_AGENTS, TAB_COLLECTION, TAB_SUCCES, TAB_DEBLOCAGES, SVG_NS };

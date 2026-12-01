@@ -4,8 +4,28 @@
 // Changer `version` rallume la pastille « NOUVEAU » chez tous les joueurs (PATCHNOTES_UI.cleVue).
 // Sources : git log et ARCHITECTURE.md (plan addictif, étapes 1 à 4).
 export const PATCHNOTES = {
-  version: '0.5.19',
+  version: '0.6.0',
   entrees: [
+    {
+      version: '0.6.0',
+      date: '02/12/2026',
+      titre: 'La refonte',
+      lignes: [
+        'Une partie dure maintenant 30 vagues, avec une vraie victoire au bout. Votre toute première partie est une Initiation de 10 vagues.',
+        'Nouveaux boss : un boss d’introduction, un boss qui se fissure à la vague 25, et le boss final « Le Marionnettiste » à la vague 30.',
+        'Caméra à la 3e personne par défaut, derrière votre agent : la souris tourne la vue. La Vue fixe et l’ancienne vue restent dans Paramètres, Déplacement.',
+        'Les objets ont 6 raretés, de Brut à Divin. Votre arme de départ est Brut.',
+        'Nouveau coffre : la rareté monte sous vos yeux, puis vous prenez l’objet ou vous le bannissez pour qu’il ne revienne plus de la partie.',
+        'Le marchand devient le Décryptage : 4 offres à acheter d’un clic, et une Réparation pour regagner des PV.',
+        'Une boutique permanente entre les parties : dépensez vos Pixelz pour des améliorations qui restent.',
+        'Des succès débloquent de nouveaux objets et de nouvelles mécaniques au fil de vos parties.',
+        'Écran Agents refait, et les passifs de votre agent grandissent pendant la partie jusqu’à l’Ascension.',
+        'HUD refait : les bonus ramassés sont expliqués en bas au centre, et les grosses annonces sont plus lisibles.',
+        'Le sol est en relief, et les robots contournent maintenant les obstacles pour vous atteindre.',
+        'Équilibrage revu : tir en cône devant vous, 2 armes au début puis une place de plus aux vagues 6, 9, 14 et 20.',
+        'Tous les textes des objets sont réécrits pour être compris du premier coup.',
+      ],
+    },
     {
       version: '0.5.19',
       date: '23/11/2026',

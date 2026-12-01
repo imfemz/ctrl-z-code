@@ -54,6 +54,13 @@ import * as THREE from 'three';
 import { P, E, PRIO } from '../state.js';
 import { EFLAG, WEAPON, WEAPON_COUNT, WEAPONS, PALETTE, STAT } from '../config.js';
 import * as weapons from '../weapons.js';
+//#region e6:R1
+// § E6.R1 : la pré-visée du buste ne regarde que les robots du cône de tir (le héros ne se retourne plus vers son dos)
+import { CONE_TIR_R1, WEAPON_KEYS as WK_R1 } from '../config.js';
+import { devant as coneDevant } from '../cone-tir.js';
+const CONE_PV = new Uint8Array(WEAPON_COUNT);
+for (const k of CONE_TIR_R1.armes) if (WK_R1.indexOf(k) >= 0) CONE_PV[WK_R1.indexOf(k)] = 1;
+//#endregion e6:R1
 
 // armes possédées (weapons.owned) : lues à l'init — weapons.js importe ce module, son export n'existe pas encore quand
 // ce module s'évalue (import circulaire)
@@ -559,8 +566,10 @@ function preVisee() {
     let bestCone = -1; // le bras ne vise que dans le cône : la plus proche DANS le cône (ciblesDansCone)
     let bdc = PORTEE2[w];
     const filtre = ANIM.corps.ciblesDansCone;
+    const cvw = CONE_PV[w]; // § E6.R1
     for (let i = 0; i < E.count; i++) {
       if (E.alive[i] === 0) continue;
+      if (cvw === 1 && coneDevant(i) === 0) continue; // § E6.R1 : hors du cône de tir
       const dx = E.x[i] - P.x;
       const dz = E.z[i] - P.z;
       const d2 = dx * dx + dz * dz;
@@ -577,7 +586,7 @@ function preVisee() {
     // autre (weapons.js) ; le buste et le bras se tournent donc vers elle, pas vers le robot le plus proche
     if (PRIO[0] > 0 && (w === WEAPON.BLASTER || w === WEAPON.RAIL || w === WEAPON.ROCKETS)) {
       const p = prioritaire(w);
-      if (p >= 0) {
+      if (p >= 0 && (cvw === 0 || coneDevant(p) === 1)) {
         best = p;
         if (filtre && dansCone(p) === 1) bestCone = p;
       }

@@ -82,6 +82,7 @@ export const E = {
   barA: F(),
   fente: F(), // § E5.AC : s écoulées depuis le début du coup de mêlée (0 = aucun) ; lu par allure (fente dessinée)
   fis: F(), // § E4.P : bouclier du blindé fissuré (1) ou intact (0) ; collant ; lu par damage et par allure (aGait.w)
+  leve: F(), // § E6.BOSS : m au-dessus de sa hauteur normale (pantin du Marionnettiste soulevé, lancé) ; lu par allure
   recup: F(), // § E5.X8 (E8) : s de récupération restantes après une manœuvre (immobile, sans contact, yeux éteints)
   type: B(),
   alive: B(),
@@ -93,6 +94,7 @@ export const E = {
   merged: B(),
   sus: B(), // § E3.K / § E4.F : 0 en jeu, 1 repli (ou veille du debug), 2 garé (vivant, ni dessiné ni mis à jour)
   ent: B(), // § E4.F.4 : reporté rentré, pas encore entré dans le champ (son et lueur à l'entrée)
+  gemme: B(), // § E6.B3011 : 1 = robot de complément sans butin (EFLAG.NO_LOOT posé par waves) qui lâche quand même sa gemme
   uid: U(),
   // Listes de TOUS les tableaux par emplacement : flushDead copie un emplacement sans les nommer.
   f32,
@@ -143,6 +145,7 @@ export const run = {
   pendingChoices: 0,
   seed: 1,
   agent: 0, chests: 0, rerolls: 2, skips: 1, banishes: 1,
+  tempsU7: 0, // § E6.U7 : temps de la partie affiché au HUD (main.js, chaque image) — prise des armes, rythme B
   carried: 0, // § E3.K : robots reportés de la vague précédente au départ de la vague en cours (écrit par waves.startWave)
   evolved: 0, // § E3.B : évolutions obtenues dans la partie (écrit par evolutions.apply, remis à 0 par evolutions.reset)
   fusions: 0, // § E3.F : fusions d'objets faites dans la partie (items.fuse ; remis à 0 par items.reset)
@@ -172,6 +175,12 @@ export const mods = {
   luck: 0, // chance qu'un lot de coffre monte d'un rang (Puce de chance) — lu par chests
 };
 export const BANS = { weapons: new Uint8Array(24), items: new Uint8Array(32), bonuses: new Uint8Array(16) };
+//#region e6:COFFRE2
+// § E6.COFFRE2 (Femz, 01/12) : l'agent qui ouvre un coffre est PROTÉGÉ pendant toute l'ouverture, jusqu'au dernier choix
+// (multi sans pause globale ; en solo le monde est figé, la garde ne coûte rien). [0] = 1 : damage.hitPlayer ne fait rien.
+// Écrit par main.js (enterChest, afterChest) et remis à 0 par chests.reset.
+export const PROTECTION_COFFRE = new Uint8Array(1);
+//#endregion e6:COFFRE2
 
 // ----- Registre des arguments flottants (correction du 14/11/2026, ARCHITECTURE.md § Z nonies) --------------------
 // Les appels PAR COUP et PAR ÉVÉNEMENT (dégâts, recul, ralentissement, étincelle, chiffre, son) passaient leurs
@@ -311,3 +320,30 @@ export function seedRandom(seed) {
  */
 export const ORIGINE_COUP = new Float64Array(3);
 //#endregion e5:AK-mort-claire
+
+//#region e6:C10
+/**
+ * § E6.C10 : état de l'Ascension et du passif qui grandit, écrit par src/ascension.js SEULEMENT, lu par weapons.js
+ * (cadence, tourelles), player.js (vitesse), damage.js (Ombre : critique de dos) et ui.js / ui-ascension.js (HUD, fiche).
+ * Ici (et non dans ascension.js) : ui.js n'importe que config.js et state.js. Tableau typé : aucun nombre alloué.
+ */
+export const ASC = new Float64Array(16);
+export const ASC_CADENCE = 0; // multiplicateur de cadence de toutes les armes (palier de l'Éclaireur × Surrégime) ; 1 sinon
+export const ASC_VITESSE = 1; // multiplicateur de vitesse du héros (Forteresse) ; 1 sinon
+export const ASC_TOURELLES = 2; // multiplicateur du nombre de tourelles (Forteresse) ; 1 sinon
+export const ASC_OMBRE = 3; // 1 pendant l'Ombre : critique garanti de dos (damage.hitEnemyF)
+export const ASC_JAUGE = 4; // remplissage de la jauge, 0 → 1 (forme : temps qui reste / durée)
+export const ASC_RESTE = 5; // s de forme restantes
+export const ASC_ETAT = 6; // ASC_E.* ci-dessous
+export const ASC_PALIER = 7; // palier du passif (0 → 8)
+export const ASC_COMPTE = 8; // compte du mini-objectif (dashs, ferrailles, contrats)
+export const ASC_OBJECTIF = 9; // compte visé
+export const ASC_AGENT = 10; // agent de la partie
+export const ASC_PALIER_CADENCE = 11; // part « palier » de ASC_CADENCE (Éclaireur), lue par la fiche (CARACTÉRISTIQUES)
+/** États de l'Ascension (ASC[ASC_ETAT]) : éteinte (verrouillée ou réglage), se remplit, pleine (attend la touche), forme. */
+export const ASC_E = Object.freeze({ ETEINTE: 0, REMPLIT: 1, PRETE: 2, FORME: 3 });
+ASC[ASC_CADENCE] = 1;
+ASC[ASC_VITESSE] = 1;
+ASC[ASC_TOURELLES] = 1;
+ASC[ASC_PALIER_CADENCE] = 1;
+//#endregion e6:C10

@@ -21,6 +21,7 @@
 // Allocation (§ V) : hitAtF, hitPointF, update et sync n'allouent rien (tableaux typés, ARGF pour les flottants).
 // spawnWave tourne au changement de vague (une fois par vague) et n'alloue rien non plus.
 import { ACTION_INTERACT, CAPS, COUP_DE_PIED, DECORS, INTERAGIR, MODELES, SFX, TRAUMA, WORLD } from './config.js';
+import { bornesCibleC7, bornesRepousseC7 } from './config.js'; // § E6.C7 (G11) : bornes par vague
 import { ARGF, F_X, F_Z, P, run } from './state.js';
 import { TPRET } from './terminal.js'; // § E5.V : terminal à portée — l'invite le montre, pas de coup de pied
 import { COUP, C_ACTIF, C_COTE, C_IMPACT, C_LACET, C_LOURD, C_T, C_TF, C_TR, reset as resetCoup, temps as tempsCoup } from './anim/coup-pied.js';
@@ -164,13 +165,15 @@ function free(x, z, first) {
   return true;
 }
 
-/** Début de la vague n : les bornes repoussent jusqu'à DECORS.count (DECORS.respawnPerWave au plus). */
+/** Début de la vague n : les bornes repoussent jusqu'à DECORS.count (DECORS.respawnPerWave au plus) ; § E6.C7 : HORDE_C7.soins.bornes. */
 export function spawnWave(n) {
   lastWave = n;
-  const target = DECORS.count < CAP ? DECORS.count : CAP;
+  const cible = bornesCibleC7();
+  const target = cible < CAP ? cible : CAP;
   const first = n <= 1;
   let add = target - count;
-  if (add > DECORS.respawnPerWave) add = DECORS.respawnPerWave;
+  const repousse = bornesRepousseC7();
+  if (add > repousse) add = repousse;
   const lim = WORLD.half - DECORS.edge;
   for (let k = 0; k < add; k++) {
     for (let attempt = 0; attempt < 60; attempt++) {

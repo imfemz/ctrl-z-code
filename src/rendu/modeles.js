@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import { SKIN_BASE, skinFichier } from '../config.js';
 import { AGENTS, BOSS, ENEMIES, ENEMY, ENEMY_COUNT, MODELES, PLAYER, SHOP } from '../config.js';
 import { CHESTS } from '../config.js'; // types porteurs : modèles élites (17/11)
+import { BOSS_MARIO } from '../config.js'; // § E6.BOSS : modèle du boss final « le Marionnettiste »
 import { chargerPieces } from '../anim/pieces.js';
 import { oublierGltf } from './glb.js';
 
@@ -111,6 +112,9 @@ export async function charger(base = baseDefaut(), { agent = 0, skin = SKIN_BASE
   const chaud = corps.then((c) => chargerPieces(url(cuit(MODELES.boss)), { echelle: c.echelle, phase: 2, emissifMateriau: true }));
   // corps ANIMÉ (étape « animations », § Z sexies) : tout le fichier, pièces de phase 2 comprises (src/anim/boss-corps.js)
   const complet = corps.then((c) => chargerPieces(url(cuit(MODELES.boss)), { echelle: c.echelle, emissifMateriau: true, textures: true }));
+  // § E6.BOSS : le Marionnettiste, lu EN PARALLÈLE des autres (facultatif : absent ou illisible, null — le boss final garde le
+  // corps de C2b)
+  const bossFinalP = chargerPieces(url(BOSS_MARIO.fichier), { cible: BOSS_MARIO.hauteur, emissifMateriau: true, textures: true }).catch(() => null);
   // héros : le modèle détaillé de l'agent CHOISI seulement (§ E5.K) ; textures : armes de l'image partagée (uv + aTex)
   // un skin dont le modèle manque : le modèle de base le remplace (avertissement, skinEchoue relu par main.poserModeles)
   let skinEchoue = null;
@@ -129,9 +133,10 @@ export async function charger(base = baseDefaut(), { agent = 0, skin = SKIN_BASE
     ...robots.map((p) => p || Promise.resolve(null)),
   ]);
   rs.elites = await Promise.all(elitesP); // lu par enemies.setModeles (robots.elites[t])
+  const bossFinal = await bossFinalP; // § E6.BOSS
   const agents = AGENTS.map((_, a) => (a === choisi ? heros : null));
   const fichiers = 2 + 1 + ENEMY_COUNT - 1;
-  return { heros, agents, agent: choisi, skinEchoue, robots: rs, boss: { corps: c, chaud: ch, complet: cp }, marchand, ms: performance.now() - t0, fichiers };
+  return { heros, agents, agent: choisi, skinEchoue, robots: rs, boss: { corps: c, chaud: ch, complet: cp, final: bossFinal }, marchand, ms: performance.now() - t0, fichiers };
 }
 
 /**

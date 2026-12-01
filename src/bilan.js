@@ -8,13 +8,15 @@
 import { ARME_COULEUR_UI, BILAN, DMG_SOURCE_COUNT, DMG_SRC, EVOLUTIONS, PALETTE, WEAPONS, WEAPON_COUNT } from './config.js';
 import * as damage from './damage.js';
 import * as weapons from './weapons.js';
+import { UI_U7 } from './config.js'; // § E6.U7 : colonnes « Tenue » et « Dégâts / s »
+import { run } from './state.js';
 
 const DEALT = new Float64Array(DMG_SOURCE_COUNT);
 const KILLS = new Int32Array(DMG_SOURCE_COUNT);
 const T = BILAN.textes;
 
 function ligne(source, nom, icone, couleur, etiquette, degats, kills) {
-  return { source, nom, icone, couleur, etiquette, degats, kills, dixiemes: 0, best: false };
+  return { source, nom, icone, couleur, etiquette, degats, kills, dixiemes: 0, best: false, niveau: 0, evoluee: false, prise: -1, tenue: -1, dps: -1, bestDps: false }; // niveau, evoluee : § E6.U6 ; prise, tenue, dps, bestDps : § E6.U7
 }
 
 /** Plus fort reste : parts en dixièmes de pour cent, somme exacte de 1 000 quand total > 0. */
@@ -47,7 +49,22 @@ export function compose() {
     if (!(DEALT[w] > 0) && weapons.owned[w] !== 1 && evo === 0 && !absorbee) continue;
     const nom = evo > 0 && EVOLUTIONS[evo - 1] ? EVOLUTIONS[evo - 1].name : WEAPONS[w].name;
     const etiquette = absorbee ? T.absorbee : evo > 0 ? T.evoluee : '';
-    lignes.push(ligne(w, nom, evo > 0 && EVOLUTIONS[evo - 1] ? 'sr-e' + (evo - 1) : 'sr-w' + w, ARME_COULEUR_UI[w], etiquette, DEALT[w], KILLS[w])); // 21/11 : icône de l'évolution
+    const L = ligne(w, nom, evo > 0 && EVOLUTIONS[evo - 1] ? 'sr-e' + (evo - 1) : 'sr-w' + w, ARME_COULEUR_UI[w], etiquette, DEALT[w], KILLS[w]); // 21/11 : icône de l'évolution
+    //#region e6:U6
+    L.niveau = weapons.owned[w] === 1 ? weapons.getNiveauEcrit(w) : 0; // § E6.U6 (écran de fin A) : colonne « Niveau »
+    L.evoluee = evo > 0;
+    //#endregion e6:U6
+    //#region e6:U7
+    // § E6.U7 : tenue = temps de la partie depuis la prise (weapons.priseU7 ; arme évoluée : celle de l'arme d'origine) ;
+    // dégâts / s = dégâts ÷ tenue (tenue trop courte, ou arme jamais prise : rien)
+    const pr = weapons.priseU7 ? weapons.priseU7(w) : -1;
+    if (UI_U7.actif && pr >= 0) {
+      L.prise = pr;
+      L.tenue = run.tempsU7 - pr > 0 ? run.tempsU7 - pr : 0;
+      L.dps = L.tenue >= UI_U7.fin.tenueMin ? DEALT[w] / L.tenue : -1;
+    }
+    //#endregion e6:U7
+    lignes.push(L);
   }
   const I = DMG_SRC.ITEM;
   if (DEALT[I] > 0 || KILLS[I] > 0) lignes.push(ligne(I, T.objets, BILAN.iconeObjets, 0xa9dcb6, '', DEALT[I], KILLS[I]));
@@ -57,6 +74,10 @@ export function compose() {
   lignes.sort((a, b) => b.degats - a.degats || b.kills - a.kills || a.source - b.source);
   parts(lignes, total);
   if (lignes.length > 0 && lignes[0].degats > 0) lignes[0].best = true;
+  // § E6.U7 : le meilleur dégâts / s est surligné aussi (la plus grosse part l'est déjà : best)
+  let iDps = -1;
+  for (let k = 0; k < lignes.length; k++) if (lignes[k].dps > 0 && (iDps < 0 || lignes[k].dps > lignes[iDps].dps)) iDps = k;
+  if (iDps >= 0) lignes[iDps].bestDps = true;
   let kills = 0;
   for (const l of lignes) kills += l.kills;
   return { lignes, total, kills };

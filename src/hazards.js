@@ -46,7 +46,7 @@ const hT = new Float32Array(CAP); // s écoulées
 const hDur = new Float32Array(CAP); // s d'annonce (STRIKE, LINE) ou de vie (PUDDLE, MARK)
 const hDmg = new Float32Array(CAP); // dégâts au joueur (STRIKE : à l'impact ; PUDDLE : par tic)
 const hHold = new Float32Array(CAP); // LINE : s pendant lesquelles le trait reste après l'annonce, en raccourcissant
-const hDmgR = new Float32Array(CAP); // ORBITAL : dégâts aux robots
+const hDmgR = new Float32Array(CAP); // ORBITAL, MINE (§ E6.C8 : ARGF F_DZ du poseur) : dégâts aux robots
 const hOX = new Float32Array(CAP); // départ de l'obus
 const hOZ = new Float32Array(CAP);
 let count = 0;
@@ -272,7 +272,7 @@ export function addF(kind) {
   hT[k] = 0;
   hDur[k] = dur;
   hDmg[k] = dmg;
-  hDmgR[k] = kind === HAZ.ORBITAL ? len : 0;
+  hDmgR[k] = kind === HAZ.ORBITAL || kind === HAZ.MINE ? len : 0; // § E6.C8 : la mine porte ses dégâts aux robots (0 : mine lancée du poseur v2)
   hFuse[k] = 0; // § E5.M
   hBy[k] = 0;
   hCause[k] = CAUSE_SUIVANTE[0] !== 0 ? CAUSE_SUIVANTE[0] : CAUSE_GENRE[kind]; // § E5.Q (C2)
@@ -394,11 +394,12 @@ export function update(dt) {
       const z = hZ[k];
       const dmg = hDmg[k];
       const cause = hCause[k]; // § E5.Q
+      const dmgR = hDmgR[k]; // § E6.C8 : lu avant remove (0 : mine lancée)
       remove(k);
       minesBlown++;
       if (by === 2) minesByRobot++;
       const hpBefore = P.hp;
-      mineRobotHits += damage.explode(x, z, MINE.blast, MINE.robotDmg, dmg, DMG_SRC.EVENT, DMG.NO_CRIT | DMG.BYPASS_SHIELD, FXK.KAMIKAZE, MINE.trauma, 0, MINE.knockback, ENEMY.POSEUR, cause);
+      mineRobotHits += damage.explode(x, z, MINE.blast, dmgR, dmg, DMG_SRC.EVENT, DMG.NO_CRIT | DMG.BYPASS_SHIELD, FXK.KAMIKAZE, MINE.trauma, 0, MINE.knockback, ENEMY.POSEUR, cause);
       if (P.hp < hpBefore) minePlayerHits++;
     } else if (kind === HAZ.LINE) {
       if (hT[k] >= hDur[k] + hHold[k]) remove(k);

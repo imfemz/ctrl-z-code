@@ -52,11 +52,25 @@ import { appliquerTexturesArmes } from './rendu/materiaux.js'; // § E5.T : tour
 import { TACHES as TACHES_CONTACT } from './rendu/ombres-contact.js'; // § E5.T : ombre de contact des tourelles posées
 import { agentSignature } from './config.js'; // § E2.D : l'arme de départ est la signature de l'agent
 import { run as __run } from './state.js';
+import { ASC, ASC_CADENCE, ASC_TOURELLES } from './state.js'; // § E6.C10 : cadence (palier de l'Éclaireur, Surrégime), tourelles (Forteresse)
 import { F_X as F_X_E3C, F_Z as F_Z_E3C } from './state.js'; // § E3.C : tirs contre les décors cassables
 // Armes portées par le héros (étape « animations », § Z sexies) : visée des bras, départ des tirs depuis les bouches,
 // cibles des armes de bras DANS le cône du buste, tourelles d'épaule. `__A` = l'interface de src/anim/armes-heros.js,
 // appelée exactement comme les patches de tests/anim/gen-weapons.mjs (prototype validé par Femz le 13/11).
 import { api as __A } from './anim/armes-heros.js';
+//#region e6:R1
+// § E6.R1 point 5 : cône de tir — les armes qui choisissent une cible la cherchent devant le héros (src/cone-tir.js)
+import { CONE_TIR_R1 } from './config.js';
+import { AXE as CONE_AXE, CT as CONE_CT, CURSEUR_VF as CONE_VF, borner as coneBorner, allumer as coneAllumer, dans as coneDans, poser as conePoser } from './cone-tir.js';
+import * as coneArc from './cone-arc.js'; // arc discret du cône au sol (Vue fixe)
+import { VISEE as VISEE_R1 } from './visee.js';
+const CONE_VISE = new Uint8Array(WEAPON_COUNT); // 1 : l'arme choisit une cible (filtrée par le cône)
+for (const k of CONE_TIR_R1.armes) {
+  const w = WEAPON_KEYS.indexOf(k);
+  if (w < 0) throw new Error('CONE_TIR_R1.armes : arme inconnue ' + k);
+  CONE_VISE[w] = 1;
+}
+//#endregion e6:R1
 // Étape 3, chantier N (§ E3.N) : les six armes des arsenaux du Shinobi et du Bastion (katana … marteau)
 import * as WA from './weapons-agents.js';
 /** § E5.X6 (D1) : cran entier de la jauge de la Frappe éclair pour le HUD (ui.js n'importe pas weapons-agents.js). */
@@ -68,6 +82,7 @@ import { vuArme } from './defis.js'; // § E4.A : Collection (armes obtenues)
 import * as CB from './anim/combos.js'; // § E3.M : gestes des coups de lame et des poses de tourelle
 import * as PG from './poings.js'; // § E5.F : coups de poing du Bastion (attaque de base)
 import { COMBO_ATTAQUE } from './config.js'; // § E5.F : une attaque = le combo entier
+import { ARMES_C4, rangC4 } from './config.js'; // § E6.C4 : 8 niveaux écrits (région e6:C4)
 import { TOURELLES_BOSS } from './config.js'; // § E5.F : tourelles du Bastion, le boss d'abord
 import { AGENT, ANNEAU_SOIN } from './config.js'; // § E5.F : anneau des tourelles, soin du Bastion sous 20 % de ses PV
 export const ATT_GAP = new Float64Array(1); // § E5.F : s avant le prochain combo de la lame (§ E5.E.7 : lu par le HUD, ctx)
@@ -354,6 +369,7 @@ export function reset() {
   WA.reset(); // § E3.N
   evolved.fill(0); // § E3.B
   absorbed.fill(0);
+  PRISE_U7.fill(-1); // § E6.U7
   CB.reset(); // § E3.M
   ATT_GAP[0] = 0; // § E5.F
   AS.fill(0); // § E5.F : anneau de soin
@@ -374,7 +390,7 @@ function recompute() {
       const lv = levels[w * STAT_COUNT + s];
       let v = W.stats[s][(lv > 0 ? lv : 1) - 1]; // non possédée : valeurs du niveau 1 (aperçu de la boutique)
       if (s === STAT.DAMAGE) v *= mods.damageMul * (1 + OVERCHARGE_STEP * overcharge[w]); // surcharge : § E1.D
-      else if (s === STAT.RATE) v *= ZONE_W[w] === 1 && AOE.overclockSansZone && OCR !== null ? mods.fireRateMul / OCR[0] : mods.fireRateMul; // § E5.AJ : pas d'Overclock sur la zone
+      else if (s === STAT.RATE) v *= (ZONE_W[w] === 1 && AOE.overclockSansZone && OCR !== null ? mods.fireRateMul / OCR[0] : mods.fireRateMul) * ASC[ASC_CADENCE]; // § E5.AJ : pas d'Overclock sur la zone ; § E6.C10 : palier de l'Éclaireur, Surrégime
       else if (s === STAT.AREA) v *= mods.areaMul;
       else if (s === STAT.SPECIAL && W.specialScalesWithArea) v *= mods.areaMul;
       effective[w * STAT_COUNT + s] = v;
@@ -396,10 +412,27 @@ export function unlock(w) {
   return give(w);
 }
 
+//#region e6:U7
+// § E6.U7 — instant de la prise de chaque arme (run.tempsU7, temps de la partie affiché au HUD) ; −1 : jamais prise. Une
+// arme évoluée reste la même arme (même w) : sa tenue continue. Écrit une fois par prise, aucune allocation.
+const PRISE_U7 = new Float64Array(WEAPON_COUNT).fill(-1);
+/** Instant (s, temps de la partie) où l'arme w a été prise ; −1 : jamais. */
+export function priseU7(w) {
+  return w >= 0 && w < WEAPON_COUNT ? PRISE_U7[w] : -1;
+}
+/** Instant de la dernière arme prise (hors arme de départ, prise à 0) ; −1 : aucune. */
+export function dernierePriseU7() {
+  let t = -1;
+  for (let w = 0; w < WEAPON_COUNT; w++) if (owned[w] === 1 && PRISE_U7[w] > 0 && PRISE_U7[w] > t) t = PRISE_U7[w]; // > 0 : l'arme de départ ne compte pas
+  return t;
+}
+//#endregion e6:U7
+
 /** Possession de l'arme w (niveau 1 partout) ; elle prend le premier emplacement libre s'il en reste un. */
 function give(w) {
   if (slotCount < SLOT_CAP) slots[slotCount++] = w;
   owned[w] = 1;
+  PRISE_U7[w] = __run.tempsU7; // § E6.U7 : instant de la prise (écran de fin : « Tenue » ; rythme B : écart entre deux armes)
   vuArme[w] = 1; // § E4.A
   for (let s = 0; s < STAT_COUNT; s++) levels[w * STAT_COUNT + s] = 1;
   fireAcc[w] = 1;
@@ -549,6 +582,7 @@ for (let t = 0; t < ENEMY_COUNT; t++) {
 
 /** Un réparateur vu par repTarget : gardé s'il est à portée et plus proche du point que le meilleur trouvé. */
 function repCandidat(i) {
+  if (CONE_CT[7] === 1 && coneDans(i) === 0) return; // § E6.R1 : hors du cône de tir
   const dx = E.x[i] - REP_S[0];
   const dz = E.z[i] - REP_S[1];
   const d2 = dx * dx + dz * dz;
@@ -657,6 +691,7 @@ function prioDrone() {
   for (let q = 1; q <= n; q++) {
     const i = PRIO[q];
     if (i >= E.count || E.alive[i] === 0 || (E.flags[i] & F_PRIORITY) === 0) continue;
+    if (CONE_CT[7] === 1 && coneDans(i) === 0) continue; // § E6.R1 : hors du cône de tir
     const dx = E.x[i] - P.x;
     const dz = E.z[i] - P.z;
     const d2 = dx * dx + dz * dz;
@@ -737,6 +772,62 @@ export function getStat(w, s) {
 export function getStatAt(w, s, level) {
   return WEAPONS[w].stats[s][level - 1];
 }
+
+//#region e6:C4
+// § E6.C4 : 8 niveaux écrits (docs/refonte-vs.md G3 ; tables : ARMES_C4 / RANGS_C4, config.js région e6:C4). Le niveau
+// écrit se lit dans les rangs (levels) : aucun état de plus, rien à remettre à zéro. Les rangs restent la vérité du jeu
+// (stats, recharges, évolution au « niveau 21 » = niveau écrit 8). Pas d'allocation : boucles sur des tableaux typés.
+const NIV_MAX_C4 = ARMES_C4.niveauMax;
+/** Plus haut niveau écrit L dont tous les rangs sont atteints par les rangs de w (+ plus[s] si plus n'est pas null). */
+function niveauDesRangs(w, plus) {
+  const o = w * STAT_COUNT;
+  for (let L = NIV_MAX_C4; L > 1; L--) {
+    let ok = true;
+    for (let s = 0; s < STAT_COUNT; s++) {
+      if (levels[o + s] + (plus !== null ? plus[s] : 0) < rangC4(w, L, s)) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return L;
+  }
+  return 1;
+}
+/** Niveau écrit (1 à 8) de l'arme w ; 0 si elle n'est pas possédée. */
+export function getNiveauEcrit(w) {
+  return w >= 0 && w < WEAPON_COUNT && owned[w] === 1 ? niveauDesRangs(w, null) : 0;
+}
+/** Niveau écrit qu'aurait l'arme possédée w avec les rangs plus[s] (Uint8Array(5)) en plus ; 0 si non possédée. */
+export function niveauEcritSi(w, plus) {
+  return w >= 0 && w < WEAPON_COUNT && owned[w] === 1 ? niveauDesRangs(w, plus) : 0;
+}
+/**
+ * Rangs à ajouter (out, Uint8Array(5), réécrit) pour que l'arme possédée w ait tous les rangs du niveau écrit L ; rend
+ * leur nombre (0 si non possédée, L hors 1 à 8, ou déjà atteint). Rien n'est posé : applyLevels(w, out) le fait.
+ */
+export function rangsVersNiveau(w, L, out) {
+  out.fill(0);
+  if (!(w >= 0 && w < WEAPON_COUNT) || owned[w] === 0 || !(L >= 1 && L <= NIV_MAX_C4)) return 0;
+  let n = 0;
+  const o = w * STAT_COUNT;
+  for (let s = 0; s < STAT_COUNT; s++) {
+    const d = rangC4(w, L, s) - levels[o + s];
+    if (d > 0) {
+      out[s] = d;
+      n += d;
+    }
+  }
+  return n;
+}
+/** Debug seulement : l'arme possédée w prend EXACTEMENT les rangs du niveau écrit L (1 à 8). */
+export function debugSetNiveauEcrit(w, L) {
+  if (!(w >= 0 && w < WEAPON_COUNT) || owned[w] === 0) return;
+  const l = Math.round(L);
+  const n = l < 1 ? 1 : l > NIV_MAX_C4 ? NIV_MAX_C4 : l;
+  for (let s = 0; s < STAT_COUNT; s++) levels[w * STAT_COUNT + s] = rangC4(w, n, s);
+  dirty = true;
+}
+//#endregion e6:C4
 
 export function getUnlockCost(w) {
   return WEAPONS[w].unlockCost;
@@ -1686,6 +1777,7 @@ let railFound = 0;
 
 /** Un robot candidat au rail : gardé parmi les RAIL_POOL plus solides à portée (puis les plus proches). */
 function railCandidat(i) {
+  if (CONE_CT[7] === 1 && coneDans(i) === 0) return; // § E6.R1 : hors du cône de tir
   const dx = E.x[i] - RAIL_S[1];
   const dz = E.z[i] - RAIL_S[2];
   const d2 = dx * dx + dz * dz;
@@ -2042,6 +2134,15 @@ function addVelocity(i) {
 
 /** Une salve de l'arme w (hors orbitaux). false = aucune cible : pas de tir, la recharge reste prête. */
 function fire(w) {
+  //#region e6:R1
+  // § E6.R1 : une arme qui choisit sa cible ne la cherche que dans le cône de tir (filtre allumé pendant la salve)
+  coneAllumer(CONE_VISE[w]);
+  const r = fireArme(w);
+  coneAllumer(0);
+  return r;
+  //#endregion e6:R1
+}
+function fireArme(w) {
   switch (w) {
     case WEAPON.BLASTER:
       return fireBlaster();
@@ -2292,6 +2393,22 @@ export function gate(w) {
 export function update(dt) {
   if (dirty) recompute();
   checkStats();
+  //#region e6:R1
+  // § E6.R1 : axe du cône de tir = la visée (mode Souris), sinon la direction de marche (la dernière, immobile)
+  if (VISEE_R1[2] === 1) {
+    CONE_AXE[0] = VISEE_R1[0];
+    CONE_AXE[1] = VISEE_R1[1];
+  } else if (CONE_VF[0] === 1) {
+    // Vue fixe : le curseur (visee.update, Femz 29/11), borné par la direction de marche quand le héros avance
+    CONE_AXE[0] = CONE_VF[1];
+    CONE_AXE[1] = CONE_VF[2];
+    coneBorner();
+  } else {
+    CONE_AXE[0] = P.moveX;
+    CONE_AXE[1] = P.moveZ;
+  }
+  conePoser();
+  //#endregion e6:R1
   if (MARK_T[0] > 0) MARK_T[0] -= dt; // § E5.D : le réticule s'éteint s'il n'est plus visé
   if (CD !== null) {
     cdBegin();
@@ -2354,6 +2471,7 @@ function updateE3H(dt) {
 // ----- Écriture des instances (F11) ----------------------------------------------------------------------------------
 
 export function sync() {
+  coneArc.sync(); // § E6.R1 : arc du cône au sol (Vue fixe)
   if (dirty) recompute(); // sync tourne aussi hors simulation (boutique, pause) : les stats lues ici sont à jour
   checkStats();
   if (!P.alive) {
@@ -2629,6 +2747,7 @@ export function inspect(arr) {
     o.key = WEAPON_KEYS[w];
     o.owned = owned[w] === 1;
     o.level = getWeaponLevel(w);
+    o.niveau = getNiveauEcrit(w); // § E6.C4 : niveau écrit (1 à 8 ; 0 si non possédée)
     o.overcharge = overcharge[w]; // crans de surcharge (§ E1.D)
     o.slot = slots.indexOf(w); // emplacement (§ E2.C) : rang d'obtention, −1 = aucun
     const lv = {};
@@ -3094,11 +3213,13 @@ function reaimBlade() {
   const w = WEAPON.BLADE;
   const range = effective[w * STAT_COUNT + STAT.AREA];
   if (ARG[A_RANGE + w] !== range) ARG[A_RANGE + w] = range;
+  coneAllumer(CONE_VISE[w]); // § E6.R1 : cône de tir
   let found = grid.queryNearestN(ARG[A_PX], ARG[A_PZ], ARG[A_RANGE + w], targets, 1);
   if (VOL_ON === 1 && E.aliveByType[REP_T] > 0) {
     PRIO_S[0] = range; // § E5.D
     found = repFirst(found, 1);
   }
+  coneAllumer(0);
   if (found === 0) return;
   const t = targets[0];
   const dx = E.x[t] - P.x;
@@ -3530,7 +3651,7 @@ function updateTurrets(dt) {
   const w = WEAPON.TURRET;
   const W = WEAPONS[w];
   const o = w * STAT_COUNT;
-  let slots = Math.round(effective[o + STAT.COUNT]);
+  let slots = Math.round(effective[o + STAT.COUNT] * ASC[ASC_TOURELLES]); // § E6.C10 : Forteresse (tourelles × 2)
   if (slots > TCAP) slots = TCAP;
   const rate = effective[o + STAT.RATE];
   if (TU_S[0] > 0) TU_S[0] -= dt;
@@ -3800,7 +3921,9 @@ function firePool() {
   let count = Math.round(effective[o + STAT.COUNT]);
   if (count > 8) count = 8;
   if (ARG[A_RANGE + w] !== W.range) ARG[A_RANGE + w] = W.range;
+  coneAllumer(CONE_VISE[w]); // § E6.R1 : cône de tir
   const found = grid.findDensest(ARG[A_PX], ARG[A_PZ], ARG[A_RANGE + w], densOut, count);
+  coneAllumer(0);
   if (found === 0) return false;
   const radius = effective[o + STAT.AREA];
   let mx = P.x;

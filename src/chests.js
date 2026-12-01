@@ -39,8 +39,18 @@ import { CARRIER_RARITY, CHEST_FLAG, END_LOOT } from './config.js'; // § E2.G b
 import { ELITES, CHEST_FLAG_BOSS, RARITY_COUNT, bossRank, eliteChestSize } from './config.js'; // § E3.A : coffres de 1, 3 ou 5 lots
 import { ARSENAL_RULES } from './config.js'; // § E3.N : bannissement d'une arme quand l'arsenal épuisé ouvre les autres
 import { EVOLUTIONS, EVOLUTION_RULES, LOT_EVOLUTION } from './config.js'; // § E3.B : lot d'évolution
+//#region e6:C6 — imports (§ E6.C6 : coffres en niveaux écrits, tout est gagné, jamais d'arme nouvelle)
+import { niveauMaxArmeR1 } from './config.js'; // § E6.R1
+import { ARMES_C4, COFFRES_C6, LOT_BONUS_C6, PROGRESSION, ligneBonusC5, niveauxLotC6 } from './config.js';
+import { COFFRES_R1 } from './config.js'; // § E6.R1 : taille des coffres de porteuse
+//#endregion e6:C6
+//#region e6:U6 — import (§ E6.U6 : coffre C « surenchère », sa chronologie fait la garde de main.js)
+import { UI_U6, chronoCoffreU6 } from './config.js';
+import { UI_U7 } from './config.js'; // § E6.U7 : petit coffre de porteuse sans écran (rythme B)
+//#endregion e6:U6
 import * as journal from './journal.js'; // § E5.X10 (audit I5) : lots pris, relances, passes (journal des parties)
 import { ARGF, BANS, E, F_X, F_Z, P, mods, run } from './state.js';
+import { PROTECTION_COFFRE } from './state.js'; // § E6.COFFRE2
 import { RECAP_T } from './config.js'; // § E5.E.2 : récap des ramassages
 import { RAM_N } from './ramassage.js';
 import { chargerPieces } from './anim/pieces.js';
@@ -123,7 +133,7 @@ let skipped = 0;
 let rerolled = 0;
 let banished = 0;
 let rolls = 0;
-const takenByKind = new Int32Array(LOT_EVOLUTION + 1); // § E3.B : + le lot d'évolution
+const takenByKind = new Int32Array(LOT_BONUS_C6 + 1); // § E3.B : + le lot d'évolution ; § E6.C6 : + le lot de bonus
 const takenByRarity = new Int32Array(RARITIES.length);
 let levelsFromChests = 0; // niveaux d'arme posés par les coffres (hors niveau 1 d'une arme nouvelle)
 let weaponsFromChests = 0;
@@ -247,6 +257,8 @@ export function weaponRarity(w) {
 
 export function reset() {
   WEAPON_RARITY.fill(-1);
+  petitsPorteuseU7 = 0; // § E6.U7
+  silencieuxU7n = 0;
   count = 0;
   pending = 0;
   run.chests = 0;
@@ -273,6 +285,8 @@ export function reset() {
   view.open = false;
   view.guarantee = -1;
   seed[0] = (run.seed ^ LOOT_SALT) | 0;
+  PROTECTION_COFFRE[0] = 0; // § E6.COFFRE2
+  RESOLU_V2.fill(0);
   if (!ctx.agents) {
     // Couture avec le chantier D (relance, passe, bannissement) : tant qu'il n'est pas fusionné, les compteurs et les
     // bannissements de la partie sont remis ici à leur valeur du socle.
@@ -306,7 +320,8 @@ export function dropAt(x, z, minRarity, flags = 0) {
   let exact = (flags & CHEST_FLAG.EXACT) !== 0 ? 1 : 0;
   if (exact === 1 && minRarity >= 0 && minRarity < RARITY_COUNT) droppedByRarity[minRarity]++;
   // § E3.A règle 4 : taille du coffre — boss selon son rang, porteuse selon sa rareté (Chiffré : un tirage de plus)
-  const size = (flags & CHEST_FLAG_BOSS) !== 0 ? eliteChestSize(minRarity, true, bossRank(run.wave), 0) : exact === 1 ? eliteChestSize(minRarity, false, 0, minRarity === RARITY.CHIFFRE ? lootRand() : 1) : 1;
+  let size = (flags & CHEST_FLAG_BOSS) !== 0 ? eliteChestSize(minRarity, true, bossRank(run.wave), 0) : exact === 1 ? eliteChestSize(minRarity, false, 0, minRarity === RARITY.CHIFFRE && !COFFRES_C6.actif ? lootRand() : 1) : 1;
+  if (COFFRES_C6.actif && (flags & CHEST_FLAG_BOSS) === 0 && minRarity <= RARITY.CHIFFRE) size = tailleC6(); // § E6.C6 (G6) : 1 / 3 / 5 lots
   // 22/11 : la couleur des lueurs garde la rareté de la porteuse (Noyau, Root), même ramenée au plancher ci-dessous
   const teinte = minRarity < 0 ? 0 : minRarity >= RARITY_COUNT ? RARITY_COUNT - 1 : minRarity;
   // Noyau et Root n'ont pas de niveaux d'arme à eux : leurs lots sont tirés au-dessus du plancher du gros lot
@@ -380,6 +395,7 @@ function keptAtEnd(i, late, radius2) {
  * sol gardé) et règle 2b (coffre de rattrapage, damage.js). Une offre garantie déclinée compte comme un cran tenu.
  */
 export function isLate() {
+  if (COFFRES_C6.actif && !COFFRES_C6.armesEnCoffre) return false; // § E6.C6 (G6) : plus de calendrier d'armes au coffre
   const target = chestWeaponTarget(run.wave);
   return (target < SLOTS ? target : SLOTS) > weapons.slotCount + declined;
 }
@@ -416,6 +432,44 @@ export function setBlink(level) {
   BLINK[0] = level;
 }
 
+//#region e6:U7
+// § E6.U7 — rythme B (Femz, 30/11) : 1 petit coffre de PORTEUSE sur UI_U7.rythme.silencieux s'ouvre sans écran au
+// ramassage. Petit coffre de porteuse = lots de sa rareté (EXACT), ni gardé (KEEP : rattrapage), ni de boss, moins de
+// UI_U6.coffre.gros lots ; jamais en retard sur le calendrier (garantie d'arme) ni quand un autre coffre attend. Le tirage
+// et la prise sont ceux de l'écran (rollLots, take / takeAll) ; une bannière dit le lot. Un événement rare : la bannière
+// crée une chaîne une fois par coffre, rien par image.
+let petitsPorteuseU7 = 0; // petits coffres de porteuse ramassés dans la partie (remis à 0 par reset)
+let silencieuxU7n = 0; // ouverts sans écran (tests)
+function silencieuxU7(i) {
+  const R = UI_U7.rythme;
+  if (!UI_U7.actif || !(R.silencieux > 0) || pending !== 0) return false;
+  const f = cFlags[i];
+  if ((f & CHEST_FLAG.EXACT) === 0 || (f & CHEST_FLAG.KEEP) !== 0 || (f & CHEST_FLAG_BOSS) !== 0) return false;
+  if (cSize[i] >= UI_U6.coffre.gros || isLate()) return false;
+  petitsPorteuseU7++;
+  return petitsPorteuseU7 % R.silencieux === 0;
+}
+function ouvrirSilencieuxU7() {
+  const v = roll();
+  if (!v.open) return;
+  const nom = v.count > 0 ? v.lots[0].name : '';
+  const r = v.big ? takeAll() : take(0);
+  if (r !== PICK.OK) return;
+  silencieuxU7n++;
+  if (fx !== null) {
+    ARGF[F_X] = P.x;
+    ARGF[F_Z] = P.z;
+    fx.spawnGrosButinF(RARITIES[v.minRarity >= 0 && v.minRarity < RARITY_COUNT ? v.minRarity : 0].color);
+  }
+  audio.play(SFX.ITEM_GET);
+  if (ctx.ui && ctx.ui.queueBanner) ctx.ui.queueBanner(UI_U7.rythme.silencieuxBanniere.replace('{lot}', nom), UI_U7.rythme.silencieuxBanniereSecondes);
+}
+/** Tests : petits coffres de porteuse ramassés, et ouverts sans écran. */
+export function silencieuxU7Inspect() {
+  return { petits: petitsPorteuseU7, silencieux: silencieuxU7n };
+}
+//#endregion e6:U7
+
 /** T5, après l'aspiration : ce qui reste au sol est crédité d'office (comme pickups.collectAll). */
 export function collectAll() {
   for (let i = 0; i < count; i++) {
@@ -447,8 +501,10 @@ export function update(dt) {
     if (P.alive && d2 <= PICK_R2) {
       pickedUp++;
       RAM_N[RECAP_T.CACHE]++; // § E5.E.2 : récap des ramassages du HUD
+      const sil = silencieuxU7(i); // § E6.U7 : avant enqueue (la file doit être vide)
       enqueue(cMin[i], (cFlags[i] & CHEST_FLAG.EXACT) !== 0 ? 1 : 0, cSize[i]);
       removeAt(i);
+      if (sil) ouvrirSilencieuxU7();
       continue;
     }
     if (cPull[i] === 1 && d2 > 1e-6) {
@@ -812,6 +868,14 @@ function finishView() {
   view.revealSeconds = R.spinSeconds + top * R.stepSeconds + R.holdSeconds;
   // § E3.A règle 5 : gros lot — les bandes s'arrêtent une à une, puis la garde
   if (view.big) view.revealSeconds = JP.firstStop + (view.count > 0 ? view.count - 1 : 0) * JP.stagger + JP.holdSeconds;
+  //#region e6:U6
+  // § E6.U6 (coffre C) : la surenchère dure ce que dit sa chronologie (paliers, hésitation, éclat, cartes retournées)
+  if (view.big && UI_U6.actif && UI_U6.ecrans.coffre) {
+    const rar = [];
+    for (let k = 0; k < view.count; k++) rar.push(view.lots[k].rarity);
+    view.revealSeconds = chronoCoffreU6(rar, view.count, view.size).fin;
+  }
+  //#endregion e6:U6
   view.skippable = opened + skipped >= R.unskippable;
   view.rerolls = run.rerolls;
   view.skips = run.skips;
@@ -823,6 +887,7 @@ function finishView() {
 }
 
 function rollLots(forced) {
+  if (COFFRES_C6.actif) return rollLotsC6(forced); // § E6.C6
   usedWeapons.fill(0);
   usedItems.fill(-1);
   usedFragments = false;
@@ -874,6 +939,9 @@ function rollLots(forced) {
   view.count = n;
   view.evo = -1;
   if (evolutions !== null && evolutions.ready(EVO_IDS) > 0) placeEvolution(EVO_IDS[0]); // § E3.B : priorité 1
+  //#region e6:C5
+  if (items !== null && items.armerFusions) items.armerFusions(); // § E6.C5 (G5) : fusion prête → faite quand ce coffre se referme
+  //#endregion e6:C5
   rolls++;
   finishView();
   return view;
@@ -881,6 +949,7 @@ function rollLots(forced) {
 
 /** T6b / T9b / T17 : tire les 3 lots du premier coffre en attente. Rend la vue persistante. */
 export function roll() {
+  RESOLU_V2.fill(0); // § E6.COFFRE2 : nouveau tirage, aucun lot encore choisi
   if (forcedNext !== null) {
     const f = forcedNext;
     forcedNext = null;
@@ -906,6 +975,7 @@ export function take(k) {
   if (view.big) return takeAll(); // § E3.A : le gros lot ne se choisit pas, tout est gagné
   if (!Number.isInteger(k) || k < 0 || k >= view.count) return PICK.INVALID;
   const lot = view.lots[k];
+  if (RESOLU_V2[k] !== 0) return PICK.INVALID; // § E6.COFFRE2 : lot déjà pris ou banni
   if (view.guarantee >= 0 && k !== view.guarantee && lot.kind !== LOT.WEAPON_NEW) declined++; // § E2.S S1
   if (applyLot(lot) !== PICK.OK) return PICK.INVALID;
   openedBySize[1]++;
@@ -918,7 +988,7 @@ export function take(k) {
 export function takeAll() {
   if (!view.open) return PICK.CLOSED;
   if (!view.big) return PICK.INVALID;
-  for (let k = 0; k < view.count; k++) applyLot(view.lots[k]);
+  for (let k = 0; k < view.count; k++) if (RESOLU_V2[k] === 0) applyLot(view.lots[k]); // § E6.COFFRE2 : jamais deux fois
   openedBySize[view.size <= MAXLOTS ? view.size : MAXLOTS]++;
   opened++;
   consume();
@@ -940,13 +1010,15 @@ function applyLot(lot) {
     weapons.addOvercharge(lot.id);
   } else if (lot.kind === LOT_EVOLUTION) {
     if (evolutions === null || !evolutions.apply(lot.id)) return PICK.INVALID; // § E3.B
+  } else if (lot.kind === LOT_BONUS_C6) {
+    progression.monterBonus(lot.id, lot.stacks); // § E6.C6 : niveaux d'un bonus tenu
   } else {
     progression.addFragments(lot.value);
   }
   takenByKind[lot.kind]++;
   takenByRarity[lot.rarity]++;
   //#region e5:X10-journal
-  journal.carte(lot.name, lot.kind === LOT.WEAPON_NEW ? journal.SORTE.ARME_NEUVE : lot.kind === LOT.WEAPON_UP ? journal.SORTE.AMELIORATION : lot.kind === LOT.ITEM ? journal.SORTE.OBJET_COFFRE : lot.kind === LOT.OVERCHARGE ? journal.SORTE.SURVOLTAGE : lot.kind === LOT_EVOLUTION ? journal.SORTE.EVOLUTION : journal.SORTE.FRAGMENTS);
+  journal.carte(lot.name, lot.kind === LOT.WEAPON_NEW ? journal.SORTE.ARME_NEUVE : lot.kind === LOT.WEAPON_UP ? journal.SORTE.AMELIORATION : lot.kind === LOT.ITEM || lot.kind === LOT_BONUS_C6 ? journal.SORTE.OBJET_COFFRE : lot.kind === LOT.OVERCHARGE ? journal.SORTE.SURVOLTAGE : lot.kind === LOT_EVOLUTION ? journal.SORTE.EVOLUTION : journal.SORTE.FRAGMENTS);
   //#endregion e5:X10-journal
   return PICK.OK;
 }
@@ -992,16 +1064,7 @@ export function banish(k) {
   if (!(run.banishes > 0)) return PICK.NO_CHARGE;
   const lot = view.lots[k];
   if (lot.kind === LOT.WEAPON_NEW) {
-    let pool = 0;
-    for (let w = 0; w < WEAPON_COUNT; w++) {
-      if (w === lot.id || weapons.owned[w] === 1 || WEAPONS[w].lootable === false || BANS.weapons[w] === 1) continue;
-      // § E3.N (fusion du groupe 1) : avec ARSENAL_RULES.exhaustedOpensAll, l'arsenal épuisé ouvre toutes les autres
-      // armes — un bannissement ne peut donc jamais priver le joueur d'armes à tirer ; le filtre de l'arsenal ne compte
-      // ici que si cette règle est coupée (avant : refus dès qu'il restait moins d'armes D'ARSENAL que d'emplacements)
-      if (agents !== null && !ARSENAL_RULES.exhaustedOpensAll && agents.excludes(w)) continue;
-      pool++;
-    }
-    if (pool < SLOTS - weapons.slotCount) return PICK.INVALID;
+    if (!armeBannissable(lot.id)) return PICK.INVALID;
     BANS.weapons[lot.id] = 1;
   } else if (lot.kind === LOT.ITEM) {
     BANS.items[lot.id] = 1;
@@ -1028,6 +1091,85 @@ export function banish(k) {
 export function getView() {
   return view;
 }
+
+/**
+ * Une arme nouvelle peut être bannie si, après coup, il reste au moins autant d'armes à tirer que d'emplacements libres
+ * (règle de banish, partagée avec le coffre v2).
+ */
+function armeBannissable(id) {
+  let pool = 0;
+  for (let w = 0; w < WEAPON_COUNT; w++) {
+    if (w === id || weapons.owned[w] === 1 || WEAPONS[w].lootable === false || BANS.weapons[w] === 1) continue;
+    // § E3.N (fusion du groupe 1) : avec ARSENAL_RULES.exhaustedOpensAll, l'arsenal épuisé ouvre toutes les autres
+    // armes — un bannissement ne peut donc jamais priver le joueur d'armes à tirer ; le filtre de l'arsenal ne compte
+    // ici que si cette règle est coupée (avant : refus dès qu'il restait moins d'armes D'ARSENAL que d'emplacements)
+    if (agents !== null && !ARSENAL_RULES.exhaustedOpensAll && agents.excludes(w)) continue;
+    pool++;
+  }
+  return pool >= SLOTS - weapons.slotCount;
+}
+
+//#region e6:COFFRE2
+// =====================================================================================================================
+// § E6.COFFRE2 — coffre v2 (Femz, 01/12) : les lots se révèlent UN À UN, chacun pris (Prendre) ou banni (Bannir) ; le
+// coffre est consommé quand tous ses lots sont choisis. Bannir (façon VS) : une charge du compteur des cartes
+// (progression.consommerBannissement, boutique C11), le lot est PERDU (pas de nouveau tirage) et ce qu'il donne ne sort
+// plus de la partie : un passif (objet ou bonus : plus de niveaux de coffre ni de carte), une arme nouvelle (règle des
+// emplacements). Les niveaux d'une arme tenue ne se bannissent pas (les coffres C6 ne donnent que des niveaux de ce qu'on
+// tient : en pratique, Bannir vise les lots de passifs). Rien n'alloue.
+// =====================================================================================================================
+const RESOLU_V2 = new Uint8Array(MAXLOTS + 2); // par lot : 0 à choisir, 1 pris, 2 banni
+
+/** État du lot k du coffre ouvert : 0 à choisir, 1 pris, 2 banni (−1 : hors du coffre). */
+export function lotEtatV2(k) {
+  if (!view.open || k < 0 || k >= view.count) return -1;
+  return RESOLU_V2[k];
+}
+
+/** Le lot k peut-il être banni (genre du lot, règle des emplacements, au moins une charge) ? */
+export function bannissableV2(k) {
+  if (!view.open || k < 0 || k >= view.count || RESOLU_V2[k] !== 0) return false;
+  if (progression === null || progression.banishesLeft() <= 0) return false;
+  const lot = view.lots[k];
+  if (lot.kind === LOT.WEAPON_NEW) return armeBannissable(lot.id);
+  return lot.kind === LOT.ITEM || lot.kind === LOT_BONUS_C6;
+}
+
+function finirSiToutV2() {
+  for (let k = 0; k < view.count; k++) if (RESOLU_V2[k] === 0) return false;
+  openedBySize[view.size <= MAXLOTS ? view.size : MAXLOTS]++;
+  opened++;
+  consume();
+  return true;
+}
+
+/** Prend le lot k (appliqué tel qu'affiché). PICK.OK ; le coffre est consommé après son dernier lot. */
+export function prendreLotV2(k) {
+  if (!view.open) return PICK.CLOSED;
+  if (!Number.isInteger(k) || k < 0 || k >= view.count || RESOLU_V2[k] !== 0) return PICK.INVALID;
+  if (applyLot(view.lots[k]) !== PICK.OK) return PICK.INVALID;
+  RESOLU_V2[k] = 1;
+  finirSiToutV2();
+  return PICK.OK;
+}
+
+/** Bannit le lot k : une charge, l'arme ou l'objet ne sort plus de la partie, le lot n'est pas appliqué. */
+export function bannirLotV2(k) {
+  if (!view.open) return PICK.CLOSED;
+  if (!Number.isInteger(k) || k < 0 || k >= view.count || RESOLU_V2[k] !== 0) return PICK.INVALID;
+  if (progression === null || progression.banishesLeft() <= 0) return PICK.NO_CHARGE;
+  if (!bannissableV2(k)) return PICK.INVALID;
+  if (!progression.consommerBannissement()) return PICK.NO_CHARGE;
+  const lot = view.lots[k];
+  if (lot.kind === LOT.WEAPON_NEW) BANS.weapons[lot.id] = 1;
+  else if (lot.kind === LOT_BONUS_C6) BANS.bonuses[lot.id] = 1;
+  else BANS.items[lot.id] = 1;
+  RESOLU_V2[k] = 2;
+  banished++;
+  finirSiToutV2();
+  return PICK.OK;
+}
+//#endregion e6:COFFRE2
 
 // ----- Debug -----------------------------------------------------------------------------------------------------------
 
@@ -1123,7 +1265,7 @@ export function inspect(out) {
   if (view.open) {
     for (let k = 0; k < view.count; k++) {
       const l = view.lots[k];
-      out.lots.push({ kind: l.kind, kindKey: l.kindKey, id: l.id, key: l.kind <= LOT.WEAPON_UP || l.kind === LOT.OVERCHARGE ? WEAPON_KEYS[l.id] : null, rarity: l.rarity, levels: Array.from(l.levels), made: l.made, stacks: l.stacks, value: l.value, name: l.name, lines: l.lines.slice() });
+      out.lots.push({ kind: l.kind, kindKey: l.kindKey, id: l.id, key: l.kind <= LOT.WEAPON_UP || l.kind === LOT.OVERCHARGE ? WEAPON_KEYS[l.id] : l.kind === LOT_BONUS_C6 ? PROGRESSION.bonuses[l.id].key : null, rarity: l.rarity, levels: Array.from(l.levels), made: l.made, stacks: l.stacks, value: l.value, name: l.name, lines: l.lines.slice() });
     }
     out.revealSeconds = view.revealSeconds;
     out.skippable = view.skippable;
@@ -1143,7 +1285,15 @@ export function inspect(out) {
  * descendent d'une bande). La recette est découverte ici : c'est le coffre qui la révèle (hors combat).
  */
 function placeEvolution(id) {
-  if (view.big && view.count > 0) {
+  if (COFFRES_C6.actif && !COFFRES_C6.evolutionRemplaceUnLot && view.count > 0 && view.count < MAXLOTS) {
+    // § E6.C6 (⚑) : l'évolution S'AJOUTE (comme la fusion) — une bande de plus, en tête ; les lots tirés descendent
+    for (let k = view.count; k > 0; k--) {
+      const tmp = view.lots[k];
+      view.lots[k] = view.lots[k - 1];
+      view.lots[k - 1] = tmp;
+    }
+    view.count++;
+  } else if (view.big && view.count > 0) {
     const tmp = view.lots[view.count - 1];
     for (let k = view.count - 1; k > 0; k--) view.lots[k] = view.lots[k - 1];
     view.lots[0] = tmp;
@@ -1175,3 +1325,189 @@ function placeEvolution(id) {
   meta.discover('evolutions', id);
 }
 import * as meta from './meta.js'; // § E3.B : découverte des recettes
+
+//#region e6:C6
+// =====================================================================================================================
+// § E6.C6 — coffres de la refonte (docs/refonte-vs.md G6 ; réglages : COFFRES_C6, config.js région e6:C6). TOUT est gagné
+// (chaque coffre passe par le chemin du gros lot : bandes qui s'arrêtent une à une, Entrée prend tout) ; 1 / 3 / 5 lots ;
+// jamais d'arme nouvelle : l'évolution d'abord (bande de plus, placeEvolution), sinon des NIVEAUX ÉCRITS d'une arme tenue
+// (niveau < 8) ou d'un passif tenu (niveau < 5) ; rareté = niveaux du lot (niveauxLotC6). La roulette (raretés : porteuse
+// exacte, plancher du boss, poids de la vague, Puce de chance) ne change pas. Hors combat, sauf tailleC6 (dropAt :
+// flux privé, aucune allocation).
+// =====================================================================================================================
+const candC6 = new Int16Array(WEAPON_COUNT + 8); // candidats d'un lot : arme w (< WEAPON_COUNT) ou case de passif (W + k)
+const caseC6 = new Uint8Array(8); // cases de passifs déjà montées par un lot de ce coffre
+const passifOut = { id: -1, stacks: 1, name: '', desc: '', icon: '', have: 0, key: '', what: '', now: '', next: '', rarity: 0 };
+
+/** Taille (1, 3 ou 5) d'un coffre de porteuse / ravitaillement / restauration (G6, « plus la Chance »). Sans allocation. */
+function tailleC6() {
+  const T = COFFRES_R1.actif ? COFFRES_R1.tailles : COFFRES_C6.tailles; // § E6.R1
+  const luck = mods.luck > 0 ? mods.luck : 0;
+  const m = 1 + luck * T.chanceMul;
+  const x = lootRand();
+  if (x < T.p5 * m) return 5;
+  if (x < (T.p5 + T.p3) * m) return 3;
+  return 1;
+}
+
+function armeMontableC6(w) {
+  return weapons.owned[w] === 1 && usedWeapons[w] === 0 && weapons.getNiveauEcrit(w) < niveauMaxArmeR1(run.wave > 0 ? run.wave : 1); // § E6.R1
+}
+
+function caseMontableC6(k) {
+  if (items === null || !items.idCase || caseC6[k] === 1) return false;
+  const id = items.idCase(k);
+  if (id < 0) return false;
+  // § E6.COFFRE2 : un passif banni (Bannir du coffre v2) ne reçoit plus de niveaux de coffre pour la partie
+  if (id >= items.PB_C6 ? BANS.bonuses[id - items.PB_C6] === 1 : BANS.items[id] === 1) return false;
+  return items.niveauCase(k) < items.maxCase(k);
+}
+
+function texteNiveauC6(a, b) {
+  return COFFRES_C6.textes.niveau.replace('{a}', String(a)).replace('{b}', String(b));
+}
+
+/** Lot « niveaux de l'arme tenue w » : n niveaux écrits (rareté r), sans dépasser le niveau 8. */
+function fillArmeC6(lot, w, r) {
+  lot.kind = LOT.WEAPON_UP;
+  lot.kindKey = 'weaponUp';
+  lot.id = w;
+  setRarity(lot, r);
+  const a = weapons.getNiveauEcrit(w);
+  let b = a + niveauxLotC6(r);
+  const bMax = niveauMaxArmeR1(run.wave > 0 ? run.wave : 1); // § E6.R1 : niveau max de la vague (8 sans R1)
+  if (b > bMax) b = bMax;
+  const n = weapons.rangsVersNiveau(w, b, lot.levels); // rangs qui manquent au niveau b (tous les niveaux entre deux)
+  lot.made = b - a;
+  lot.stacks = 0;
+  lot.value = 0;
+  lot.name = WEAPONS[w].name;
+  lot.desc = WEAPONS[w].desc + '\n' + texteNiveauC6(a, b);
+  const CD = ctx.cooldowns; // § E4.G : recharge et action, au niveau des rangs (1 à 21)
+  if (CD && CD.isCooldown(0, w)) lot.desc += '\n' + CD.salvesTexte(0, w, weapons.getWeaponLevel(w), weapons.getWeaponLevel(w) + n);
+  const evo = ligneEvoArme(w, meta.evoConnue);
+  if (evo) lot.desc += '\n' + evo;
+  lot.tag = CHESTS.text.upWeapon;
+  lot.icon = 'sr-w' + w;
+  lot.statLabels = WEAPONS[w].statLabels;
+  statLines(w, lot); // une ligne par stat qui monte, en valeurs (« Dégâts : 15 → 22 »)
+  usedWeapons[w] = 1;
+}
+
+/** Lot « niveaux du passif de la case k » (objet ou bonus) : n niveaux (rareté r), sans dépasser le niveau max. */
+function fillPassifC6(lot, k, r) {
+  const id = items.idCase(k);
+  const a = items.niveauCase(k);
+  let b = a + niveauxLotC6(r);
+  const max = items.maxCase(k);
+  if (b > max) b = max;
+  setRarity(lot, r);
+  lot.levels.fill(0);
+  lot.made = 0;
+  lot.value = 0;
+  lot.stacks = b - a;
+  lot.tag = COFFRES_C6.textes.passif;
+  lot.lines.length = 0;
+  lot.statLabels = [];
+  if (id >= items.PB_C6) {
+    const bo = id - items.PB_C6;
+    const B = PROGRESSION.bonuses[bo];
+    lot.kind = LOT_BONUS_C6;
+    lot.kindKey = 'bonus';
+    lot.id = bo;
+    lot.name = B.name;
+    lot.icon = 'sr-b-' + B.key;
+    lot.desc = (B.effet || B.desc) + '\n' + texteNiveauC6(a, b);
+    lot.lines.push(ligneBonusC5(B, a, b));
+  } else {
+    items.describe(id, r, passifOut, b - a);
+    lot.kind = LOT.ITEM;
+    lot.kindKey = 'item';
+    lot.id = id;
+    lot.name = passifOut.name;
+    lot.icon = passifOut.icon || 'sr-b-default';
+    // la phrase, puis « Niveau a → b » ; les chiffres qui montent, une ligne chacun (comme les lignes d'une arme)
+    const parts = passifOut.desc.split('\n');
+    lot.desc = parts[0] + '\n' + texteNiveauC6(a, b);
+    for (let q = 1; q < parts.length && lot.lines.length < STAT_COUNT; q++) if (parts[q]) lot.lines.push(parts[q]);
+  }
+  caseC6[k] = 1;
+}
+
+/** Tire le lot `slot` (G6). Rend false si plus rien à donner (le coffre raccourcit). */
+function drawLotC6(slot, forcedRarity) {
+  const lot = view.lots[slot];
+  let r = forcedRarity >= 0 ? forcedRarity : view.exact ? view.minRarity : chestRarity(run.wave > 0 ? run.wave : 1, lootRand(), view.minRarity);
+  const luck = mods.luck > 0 ? mods.luck : 0;
+  if (forcedRarity < 0 && luck > 0 && lootRand() < luck && r < RARITY.CHIFFRE) r++; // Puce de chance : un rang de plus
+  let nA = 0;
+  for (let w = 0; w < WEAPON_COUNT; w++) if (armeMontableC6(w)) candC6[nA++] = w;
+  let nP = 0;
+  const nCases = items !== null && items.getSlotCount ? items.getSlotCount() : 0;
+  for (let k = 0; k < nCases && k < caseC6.length; k++) if (caseMontableC6(k)) candC6[nA + nP++] = WEAPON_COUNT + k;
+  if (nA + nP > 0) {
+    const P = COFFRES_C6.poids;
+    const pa = nA > 0 ? P.arme : 0;
+    const pp = nP > 0 ? P.passif : 0;
+    const arme = lootRand() * (pa + pp) < pa;
+    let q = arme ? Math.floor(lootRand() * nA) : nA + Math.floor(lootRand() * nP);
+    if (arme && q >= nA) q = nA - 1;
+    if (!arme && q >= nA + nP) q = nA + nP - 1;
+    const c = candC6[q];
+    if (c < WEAPON_COUNT) fillArmeC6(lot, c, r);
+    else fillPassifC6(lot, c - WEAPON_COUNT, r);
+    return true;
+  }
+  // plus rien à monter : survoltage (s'il est débloqué), sinon un lot de fragments
+  if (COFFRES_C6.survoltage.debloque) {
+    const oc = pickAmong(isOverchargeable);
+    if (oc >= 0) {
+      fillOvercharge(lot, oc, r);
+      return true;
+    }
+  }
+  if (!usedFragments) {
+    fillFragments(lot, r);
+    return true;
+  }
+  return false;
+}
+
+function rollLotsC6(forced) {
+  usedWeapons.fill(0);
+  usedItems.fill(-1);
+  caseC6.fill(0);
+  usedFragments = false;
+  newDrawn = 0;
+  view.minRarity = pending > 0 ? pendingMin[0] : 0;
+  view.exact = pending > 0 && pendingExact[0] === 1;
+  const size = pending > 0 && pendingSize[0] > 1 ? pendingSize[0] : 1;
+  view.size = size;
+  view.big = true; // tout est gagné (G6) : le chemin du gros lot, quelle que soit la taille
+  // pas de plancher « gros lot » (§ E3.A) : la taille ne dit plus la rareté ; boss ≥ CHESTS.bossMinRarity et Noyau / Root
+  // au plancher de leur gros lot (dropAt) viennent déjà de minRarity
+  view.guarantee = -1;
+  let n = 0;
+  for (let k = 0; k < size; k++) {
+    if (!drawLotC6(k, forced ? forced[k] : -1)) break;
+    n++;
+  }
+  view.count = n;
+  view.evo = -1;
+  if (evolutions !== null && evolutions.ready(EVO_IDS) > 0) placeEvolution(EVO_IDS[0]); // l'évolution d'abord (G6)
+  if (items !== null && items.armerFusions) items.armerFusions(); // § E6.C5 (G5) : fusion prête → faite à la fermeture
+  rolls++;
+  finishView();
+  return view;
+}
+//#region e6:U6
+/** § E6.U6 (écran de fin A) : coffres ouverts pendant la partie (un lot pris, ou tout le gros lot). */
+export function ouverts() {
+  return opened;
+}
+//#endregion e6:U6
+/** Tests : une taille de coffre tirée comme au dropAt d'une porteuse (flux privé, Chance comprise). */
+export function debugTailleC6() {
+  return tailleC6();
+}
+//#endregion e6:C6

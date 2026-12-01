@@ -39,6 +39,7 @@
 //     secondes d'horloge audio. Le premier son d'une séance part ainsi tout de suite, à son niveau (écart mesuré :
 //     0,06 dB au plus), au lieu d'attendre que le compresseur se pose.
 import { AUDIO, SFX, SFX_COUNT } from './config.js';
+import { SONS_B3011 } from './config.js'; // § E6.B3011 : sons d'interface qui reprennent leur plus vieille voix
 import { ARGF, F_T, F_V, F_X, F_Z, P } from './state.js';
 
 const N = SFX_COUNT;
@@ -60,6 +61,13 @@ for (let i = 0; i < N; i++) {
   cfgMaxVoices[i] = s.maxVoices;
   cfgPriority[i] = s.priority === 2 ? 2 : s.priority === 1 ? 1 : 0;
 }
+//#region e6:B3011
+// § E6.B3011 (bug du 30/11, « clics d'achat enchaînés : l'audio n'arrive plus à suivre ») : un son de cfgVole, voix
+// pleines, reprend SA plus vieille voix (fondu court) au lieu d'être refusé — chaque clic d'interface sonne.
+const cfgVole = new Uint8Array(N);
+for (const id of SONS_B3011.voler) cfgVole[id] = 1;
+const FONDU_VOL = SONS_B3011.fondu;
+//#endregion e6:B3011
 // Budget de voix par priorité : les bruits de combat (0) ne prennent jamais plus de CHATTER_VOICES voix ; avec les
 // armes et les explosions (1), jamais plus de COMMON_VOICES ; les sons rares et importants (2) ont droit aux 24.
 const CHATTER_VOICES = Math.max(1, Math.min(V, AUDIO.voiceBudget[0]));
@@ -107,6 +115,8 @@ const lastStart = new Float64Array(N).fill(NEVER); // horloge du dernier départ
 const bufferSeconds = new Float64Array(N); // durée réelle de chaque tampon
 const voiceEnd = new Float64Array(V); // fin calculée de chaque voix (horloge du module)
 const voiceSound = new Int8Array(V).fill(-1); // son joué par chaque voix, −1 = libre
+const voiceVolee = new Uint8Array(V); // § E6.B3011 : 1 = voix reprise (en fondu) : ne compte plus dans activeById
+const voiceAuto = new Uint8Array(V); // § E6.B3011 : 1 = gain de la voix sous automation (fondu) : à annuler au départ suivant
 
 const voiceGains = new Array(V).fill(null); // GainNode permanents, un par voix
 const buffers = new Array(N).fill(null); // AudioBuffer, un par son
@@ -1279,7 +1289,8 @@ export function update(realDt) {
     const id = voiceSound[i];
     if (id >= 0 && voiceEnd[i] <= now) {
       voiceSound[i] = -1;
-      activeById[id]--;
+      if (voiceVolee[i] === 1) voiceVolee[i] = 0; // § E6.B3011 : déjà décomptée de son son à la reprise
+      else activeById[id]--;
       activeByPriority[cfgPriority[id]]--;
       activeVoices--;
     }
@@ -1341,6 +1352,34 @@ export function play(id, x, z) {
 export function playF(id) {
   startSound(id, 1, 0);
 }
+
+//#region e6:B3011
+/**
+ * § E6.B3011 : voix pleines pour un son de SONS_B3011.voler — sa voix la plus ancienne (fin calculée la plus proche) est
+ * reprise : son gain descend à 0 en SONS_B3011.fondu s (aucun clic). Sa source n'est pas arrêtée (aucun stop() dans ce
+ * module) : elle finit en silence, et la voix reste prise (réserve, priorité) jusqu'à sa fin calculée, que update rend
+ * comme les autres — le départ suivant sur cette voix annule le fondu (voiceAuto). Elle ne compte plus dans le plafond du
+ * son (activeById). Rend vrai si une voix a été reprise. Aucun objet créé (un clic, jamais par image).
+ */
+function reprendreVoix(id, now) {
+  let best = -1;
+  for (let v = 0; v < V; v++) if (voiceSound[v] === id && voiceVolee[v] === 0 && (best < 0 || voiceEnd[v] < voiceEnd[best])) best = v;
+  if (best < 0 || ac === null) return false;
+  try {
+    const t = ac.currentTime;
+    const p = voiceGains[best].gain;
+    p.cancelScheduledValues(t);
+    p.setValueAtTime(p.value, t);
+    p.linearRampToValueAtTime(0, t + FONDU_VOL);
+  } catch (e) {
+    /* paramètre refusé : la voix est reprise quand même (elle finit à son niveau) */
+  }
+  voiceAuto[best] = 1;
+  voiceVolee[best] = 1;
+  activeById[id]--;
+  return true;
+}
+//#endregion e6:B3011
 
 /**
  * play, ou (synthOnly = 1) le tampon synthétisé même si les fichiers sont prêts : rappel d'une séquence commencée sur
@@ -1406,7 +1445,7 @@ function startSound(id, pos, synthOnly) {
   }
   // 3. Voix simultanées de ce son, puis budget de voix de sa priorité (une horde ne fait taire ni une arme, ni une
   //    alarme : les bruits de combat ont leur plafond, les armes et les explosions le leur).
-  if (activeById[id] >= cfgMaxVoices[id]) {
+  if (activeById[id] >= cfgMaxVoices[id] && !(cfgVole[id] === 1 && SONS_B3011.actif && activeVoices < V && reprendreVoix(id, now))) {
     dropped++;
     droppedById[id]++;
     droppedVoices++;
@@ -1480,6 +1519,10 @@ function startSound(id, pos, synthOnly) {
     src.buffer = buffer;
     if (rate !== 1) src.playbackRate.value = rate;
     const g = voiceGains[v];
+    if (voiceAuto[v] === 1) {
+      g.gain.cancelScheduledValues(0); // § E6.B3011 : fondu d'une voix reprise, fini — le gain reprend sa valeur
+      voiceAuto[v] = 0;
+    }
     g.gain.value = gain;
     src.connect(g);
     src.start();

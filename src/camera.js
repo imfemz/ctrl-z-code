@@ -10,10 +10,13 @@
 //   view.pitchDeg / view.pitchGen, view.groundQuad (coins du sol du champ de jeu), screenToGround (rayon vers le sol),
 //   onPitch (modules qui gardent une base calculée depuis l'inclinaison : fx, boss).
 import * as THREE from 'three';
-import { CAMERA, SHAKE, TRAUMA_COUNT, ZOOM } from './config.js';
+import { CAMERA, SHAKE, TRAUMA, TRAUMA_COUNT, ZOOM } from './config.js';
 import { CAMERA_3P } from './config.js'; // § E5.AB : lacet tourné à la souris (mode Souris)
 import { SENSIBILITE_SOURIS } from './config.js'; // § E5.AG : réglage « Sensibilité de la souris » (multiplicateur)
 import { P } from './state.js';
+//#region e6:CAM3P
+import { CAM3P, WORLD } from './config.js'; // § E6.CAM3P : caméra à la 3e personne
+//#endregion e6:CAM3P
 
 const DEG = Math.PI / 180;
 const GROUPS = SHAKE.groupCap.length;
@@ -141,6 +144,42 @@ const RAT_N = new Int32Array(2); // [0] images absorbées depuis le chargement ;
 const DT_ = 48; // § E5.AB : pas de l'image (s), lu par les petites fonctions du chantier (aucun flottant passé, § V)
 const SAUT_ = 49; // § E5.AB.10 : 1 si l'image est un saut du héros (absorbé)
 const S = new Float64Array(50);
+//#region e6:CAM3P
+// § E6.CAM3P : état de la caméra 3P (tableaux typés : aucun flottant rangé dans une variable de module, § V)
+const MODE3P = new Uint8Array(1); // 1 : réglage « 3e personne »
+const T_TANG = 0; // tangage courant (° sous l'horizontale) — souris, borné
+const T_DIST = 1; // distance courante œil → pivot (m), lissée vers la distance libre
+const T_DGOAL = 2; // distance demandée (molette)
+const T_FOV = 3; // ouverture verticale (°)
+const T_TAN = 4; // tan(ouverture / 2)
+const T_OX = 5; // œil relatif à la cible (m), sans secousse
+const T_OY = 6;
+const T_OZ = 7;
+const T_BOB = 8; // à-coup d'atterrissage : abaissement courant de l'œil (m) …
+const T_BOBV = 9; // … et visé
+const T_REC = 10; // recharge des secousses de dégât (s restantes)
+const T_SYAW = 11; // secousse courante : lacet, tangage, roulis (°), translation x, y (m d'écran)
+const T_SPIT = 12;
+const T_SROLL = 13;
+const T_SX = 14;
+const T_SY = 15;
+const T_DMAX = 16; // distance libre (bord de l'arène)
+const T_PHI = 17; // inclinaison de l'axe optique (°) = tangage − décalage de cadrage
+const T_DIRX = 18; // direction pivot → œil (unitaire)
+const T_DIRY = 19;
+const T_DIRZ = 20;
+const T3 = new Float64Array(24);
+const SF = new Float64Array(9); // par famille (dégât, explosion, annonce) : force, âge (s), temps du bruit
+const N3 = new Int32Array(6); // compteurs : secousses acceptées par famille [0..2], ignorées (recharge) [3], atterrissages [4]
+const FAM = [CAM3P.secousses.degat, CAM3P.secousses.explosion, CAM3P.secousses.annonce];
+const BL = new Float64Array(9); // base de l'ancienne Caméra libre pour le lacet courant : le CHAMP DE JEU en 3P
+T3[T_TANG] = CAM3P.tangage.defaut;
+T3[T_DGOAL] = CAM3P.distance.defaut;
+T3[T_DIST] = CAM3P.distance.defaut;
+T3[T_DMAX] = 1e9;
+T3[T_FOV] = CAM3P.fov.defaut;
+T3[T_TAN] = Math.tan((CAM3P.fov.defaut * Math.PI) / 360);
+//#endregion e6:CAM3P
 //#region e5:AB-camera-3p
 // § E5.AB.12 : caméra en perspective du mode Souris. Deux caméras créées une fois (init), une seule active (threeCamera) ;
 // les modules qui gardent la caméra (render.js : passe de rendu, matrices du halo) sont prévenus par onCamera().
@@ -214,6 +253,12 @@ export function init() {
  * abonnés (onPitch) : leur base suit.
  */
 function base() {
+  //#region e6:CAM3P
+  if (MODE3P[0] === 1) {
+    base3P();
+    return;
+  }
+  //#endregion e6:CAM3P
   const pitch = S[PITCH_NOW] * DEG;
   const yaw = S[YAW_NOW] * DEG; // § E5.AB : lacet vivant (= CAMERA.yawDeg hors mode Souris)
   view.upX = -Math.sin(yaw);
@@ -317,6 +362,9 @@ export function reset() {
   S[LAST_PZ] = P.z;
   slots.fill(0);
   vivant.fill(0);
+  //#region e6:CAM3P
+  reset3P();
+  //#endregion e6:CAM3P
   remettreLacet(); // § E5.AB : lacet d'origine (déjà posé par main avant player.reset : sans effet alors)
   snapTo(P.x, P.z);
 }
@@ -343,6 +391,12 @@ export function snapTo(x, z) {
 }
 
 function place() {
+  //#region e6:CAM3P
+  if (MODE3P[0] === 1) {
+    place3P();
+    return;
+  }
+  //#endregion e6:CAM3P
   const cam = threeCamera;
   const tx = view.targetX;
   const tz = view.targetZ;
@@ -396,11 +450,13 @@ function visible() {
  */
 function empreinte() {
   const asp = view.widthPx / view.heightPx;
-  const ex = BA[6] * DIST_P; // œil relatif à la cible
-  const ey = BA[7] * DIST_P;
-  const ez = BA[8] * DIST_P;
+  const EB = MODE3P[0] === 1 ? BL : BA; // § E6.CAM3P : en 3P, le champ de jeu de l'ancienne Caméra libre (même lacet)
+  const zv = MODE3P[0] === 1 ? 1 : S[ZOOM_NOW]; // § E6.CAM3P : la molette règle la distance, pas le zoom
+  const ex = EB[6] * DIST_P; // œil relatif à la cible
+  const ey = EB[7] * DIST_P;
+  const ez = EB[8] * DIST_P;
   for (let pass = 0; pass < 2; pass++) {
-    const tv = pass === 0 ? TAN_P : TAN_P / S[ZOOM_NOW];
+    const tv = pass === 0 ? TAN_P : TAN_P / zv;
     const th = tv * asp;
     let aMax = 0;
     let bMin = 1e9;
@@ -408,9 +464,9 @@ function empreinte() {
     for (let k = 0; k < 4; k++) {
       const sx = k === 1 || k === 2 ? th : -th;
       const sy = k >= 2 ? tv : -tv;
-      const dx = -BA[6] + BA[0] * sx + BA[3] * sy;
-      const dy = -BA[7] + BA[1] * sx + BA[4] * sy;
-      const dz = -BA[8] + BA[2] * sx + BA[5] * sy;
+      const dx = -EB[6] + EB[0] * sx + EB[3] * sy;
+      const dy = -EB[7] + EB[1] * sx + EB[4] * sy;
+      const dz = -EB[8] + EB[2] * sx + EB[5] * sy;
       let t = dy < -1e-4 ? ey / -dy : 1e4;
       if (t > 400) t = 400; // rayon presque à l'horizontale (n'arrive pas aux inclinaisons du jeu)
       const gx = ex + dx * t;
@@ -479,6 +535,12 @@ export function onCamera(fn) {
  * Tableau typé : aucun flottant passé ni rendu (§ V).
  */
 export function ecranT(T) {
+  //#region e6:CAM3P
+  if (MODE3P[0] === 1) {
+    ecranT3P(T);
+    return;
+  }
+  //#endregion e6:CAM3P
   const vx = T[0] - view.targetX;
   const vy = T[1];
   const vz = T[2] - view.targetZ;
@@ -509,6 +571,9 @@ export function ecranT(T) {
 /** § E5.AB.12 : profondeur (m, le long de l'axe de visée) du point T[0..2] depuis l'œil sans secousse ; 1 en ortho. */
 export function profondeurT(T) {
   if (PERSP[0] === 0) return 1;
+  //#region e6:CAM3P
+  if (MODE3P[0] === 1) return -((T[0] - view.targetX - T3[T_OX]) * BA[6] + (T[1] - T3[T_OY]) * BA[7] + (T[2] - view.targetZ - T3[T_OZ]) * BA[8]);
+  //#endregion e6:CAM3P
   const wx = T[0] - view.targetX - BA[6] * DIST_P;
   const wy = T[1] - BA[7] * DIST_P;
   const wz = T[2] - view.targetZ - BA[8] * DIST_P;
@@ -713,8 +778,12 @@ export function update(realDt) {
   const vx = realDt > 0 ? (P.x - S[LAST_PX]) / realDt : 0;
   const vz = realDt > 0 ? (P.z - S[LAST_PZ]) / realDt : 0;
   const tele = vx * vx + vz * vz > 900; // téléportation (Rejouer, debug) : pas une vitesse
+  S[DT_] = realDt; // § E5.AB (§ E6.CAM3P : lu aussi par le suivi 3P)
+  //#region e6:CAM3P
+  if (MODE3P[0] === 1) suivi3P(); // § E6.CAM3P : cible = le héros, sans retard ni avance
+  else {
+  //#endregion e6:CAM3P
   //#region e5:AB-camera-3p
-  S[DT_] = realDt;
   absorberSaut(); // § E5.AB.10 (fonction à part : petite, vite optimisée — § V)
   const saut = S[SAUT_];
   //#endregion e5:AB-camera-3p
@@ -749,6 +818,9 @@ export function update(realDt) {
   //#region e5:AK-mort-claire
   regarder(); // § E5.AK : cible vue tirée vers la source du coup mortel (poids 0 : rien ne change)
   //#endregion e5:AK-mort-claire
+  //#region e6:CAM3P
+  }
+  //#endregion e6:CAM3P
 
   // Plafonds : avance des tranches.
   S[SLOT_CLOCK] += realDt;
@@ -845,6 +917,7 @@ export function update(realDt) {
   // cadence, sans sous-pas) : départ et arrivée en douceur, aucun dépassement depuis le repos ; butées dures.
   let goal = ZOOM.min + S[ZOOM_STEPS] * ZOOM.step;
   if (goal > ZOOM.max) goal = ZOOM.max;
+  if (ZOOM_PLAFOND[0] > 0 && goal > ZOOM_PLAFOND[0]) goal = ZOOM_PLAFOND[0]; // § E6.BOSS : léger recul pendant le boss final
   let zx = S[ZOOM_NOW] - goal;
   let zv = S[ZOOM_VEL];
   if (zx !== 0 || zv !== 0) {
@@ -889,6 +962,11 @@ export function update(realDt) {
     S[PITCH_VEL] = pv;
     refaire = 1;
   }
+  //#region e6:CAM3P
+  if (MODE3P[0] === 1) {
+    if (pas3P() === 1) refaire = 1; // § E6.CAM3P : souris (lacet, tangage), distance, secousses, atterrissage
+  } else
+  //#endregion e6:CAM3P
   //#region e5:AB-camera-3p
   if (pasLacet() === 1) refaire = 1; // § E5.AB.2 (fonction à part, § V)
   //#endregion e5:AB-camera-3p
@@ -943,6 +1021,9 @@ export function addTrauma(amount, source) {
   grantedTotal[source] += grant;
   const t = S[TRAUMA_] + grant;
   S[TRAUMA_] = t > 1 ? 1 : t;
+  //#region e6:CAM3P
+  if (MODE3P[0] === 1) secouer3P(source, grant); // § E6.CAM3P : trois familles (les tirs et les morts ne secouent pas)
+  //#endregion e6:CAM3P
   return grant;
 }
 
@@ -957,6 +1038,9 @@ export function addHoule(amplitude, duree, frequence, roulis) {
   S[HOULE_AMP] = amplitude;
   S[HOULE_F] = frequence;
   S[HOULE_ROLL] = roulis;
+  //#region e6:CAM3P
+  if (MODE3P[0] === 1) declencher(2, CAM3P.secousses.annonce.force); // § E6.CAM3P : la houle de la vague = une annonce
+  //#endregion e6:CAM3P
 }
 
 /** Comme addTrauma, atténué avec la distance entre (x, z) et la cible de la caméra. */
@@ -1005,6 +1089,12 @@ export function punchZoom(fraction) {
  * n crans de molette (entier ; positif = on se rapproche). Le zoom DEMANDÉ est borné à [ZOOM.min, ZOOM.max] : 1 000
  * crans arrière ou une molette à inertie s'arrêtent à la butée. Le zoom courant le rejoint en douceur (update).
  */
+/**
+ * § E6.BOSS : plafond TEMPORAIRE du zoom (0 = aucun), écrit par boss.js tant que le Marionnettiste (12 m) est dans l'arène :
+ * plus proche, il sortirait du cadre. Le zoom demandé (sauvé) ne change pas ; jamais sous ZOOM.min (recul maximum de Femz).
+ */
+export const ZOOM_PLAFOND = new Float64Array(1);
+
 export function addZoomSteps(n) {
   if (n === 0 || n !== n) return;
   let k = S[ZOOM_STEPS] + n;
@@ -1060,6 +1150,19 @@ export function getTrauma() {
 export function worldToScreen(x, y, z, out) {
   const vx = x - view.targetX;
   const vz = z - view.targetZ;
+  //#region e6:CAM3P
+  if (MODE3P[0] === 1) {
+    // § E6.CAM3P : la vraie projection de la caméra 3P (sans la secousse)
+    TP[0] = x;
+    TP[1] = y;
+    TP[2] = z;
+    ecranT3P(TP);
+    out.x = TP[3];
+    out.y = TP[4];
+    out.inside = TP[5] === 1 && TP[3] >= 0 && TP[3] <= view.widthPx && TP[4] >= 0 && TP[4] <= view.heightPx;
+    return out;
+  }
+  //#endregion e6:CAM3P
   //#region e5:AB-camera-3p
   if (PERSP[0] === 1) {
     // § E5.AB.12 : perspective, champ de jeu (zoom 1), sans la secousse
@@ -1138,6 +1241,12 @@ const SG = new Float64Array(4); // pixel CSS (x, y) → point du sol (x, z)
  * comprise, roulis ignoré) jusqu'au sol → SG[2], SG[3]. Sans argument ni allocation.
  */
 function rayonSol() {
+  //#region e6:CAM3P
+  if (MODE3P[0] === 1) {
+    rayonSol3P();
+    return;
+  }
+  //#endregion e6:CAM3P
   const za = S[LAST_ZOOM] > 0 ? S[LAST_ZOOM] : S[ZOOM_NOW];
   const zm = S[ZOOM_NOW];
   const xn = (SG[0] - view.widthPx * 0.5) / (view.widthPx * 0.5);
@@ -1278,6 +1387,435 @@ export function setLacet(deg, immediat = false) {
 }
 //#endregion e5:AB-camera-3p
 
+//#region e6:CAM3P
+// ----- § E6.CAM3P : caméra à la 3e personne ---------------------------------------------------------------------------
+// Œil = pivot (au-dessus de la cible, CAM3P.pivot) + direction (lacet, tangage) × distance ; axe optique relevé du
+// décalage de cadrage (le pivot tombe sous le centre de l'écran). Champ de jeu : celui de l'ancienne Caméra libre (BL).
+// Rien n'est alloué par image : tableaux typés, aucun flottant passé en argument dans le chemin chaud (§ V).
+const TP = new Float64Array(6); // worldToScreen → ecranT3P
+let FD0 = null; // uniformes du fondu du décor (materiaux.js) : œil (xyz, actif) …
+let FD1 = null; // … et point visé sur l'agent (xyz)
+
+/** Base de la caméra 3P (lacet, tangage, ouverture) et champ de jeu ; prévient les abonnés onPitch. */
+function base3P() {
+  const yaw = S[YAW_NOW] * DEG;
+  const sy = Math.sin(yaw);
+  const cy = Math.cos(yaw);
+  view.upX = -sy;
+  view.upZ = -cy;
+  view.rightX = cy;
+  view.rightZ = -sy;
+  view.lacetDeg = S[YAW_NOW];
+  const tang = T3[T_TANG] * DEG;
+  const ct = Math.cos(tang);
+  T3[T_DIRX] = sy * ct;
+  T3[T_DIRY] = Math.sin(tang);
+  T3[T_DIRZ] = cy * ct;
+  const phi = tang - Math.atan(CAM3P.heroBas * T3[T_TAN]); // > 0 : vérifié par config (tangage.min)
+  T3[T_PHI] = phi / DEG;
+  const sp = Math.sin(phi);
+  const cp = Math.cos(phi);
+  BA[6] = sy * cp;
+  BA[7] = sp;
+  BA[8] = cy * cp;
+  BA[0] = cy;
+  BA[1] = 0;
+  BA[2] = -sy;
+  BA[3] = BA[7] * BA[2] - BA[8] * BA[1];
+  BA[4] = BA[8] * BA[0] - BA[6] * BA[2];
+  BA[5] = BA[6] * BA[1] - BA[7] * BA[0];
+  const cyh = Math.cos(yaw * 0.5);
+  const syh = Math.sin(yaw * 0.5);
+  const cxh = Math.cos(phi * 0.5);
+  const sxh = -Math.sin(phi * 0.5);
+  baseQuat._x = cyh * sxh;
+  baseQuat._y = syh * cxh;
+  baseQuat._z = -syh * sxh;
+  baseQuat._w = cyh * cxh;
+  view.groundPerHeight = cp / sp; // vrai axe de visée : panneaux des effets et contours du boss tournés vers CETTE caméra
+  // champ de jeu : base de l'ancienne Caméra libre (inclinaison du réglage, même lacet), empreinte à 50,7 m
+  const pl = S[PITCH_NOW] * DEG;
+  const spl = Math.sin(pl);
+  const cpl = Math.cos(pl);
+  BL[6] = sy * cpl;
+  BL[7] = spl;
+  BL[8] = cy * cpl;
+  BL[0] = cy;
+  BL[1] = 0;
+  BL[2] = -sy;
+  BL[3] = BL[7] * BL[2] - BL[8] * BL[1];
+  BL[4] = BL[8] * BL[0] - BL[6] * BL[2];
+  BL[5] = BL[6] * BL[1] - BL[7] * BL[0];
+  empreinte();
+  view.pitchDeg = S[PITCH_NOW];
+  view.pitchGen++;
+  for (let i = 0; i < pitchListeners.length; i++) pitchListeners[i]();
+}
+
+/** Pose la caméra 3P : œil, secousse (translation + petite rotation), ouverture × coup de zoom, fondu du décor. */
+function place3P() {
+  const cam = camPersp;
+  const D = T3[T_DIST];
+  const ox = T3[T_DIRX] * D;
+  const oy = CAM3P.pivot + T3[T_DIRY] * D - T3[T_BOB];
+  const oz = T3[T_DIRZ] * D;
+  T3[T_OX] = ox;
+  T3[T_OY] = oy;
+  T3[T_OZ] = oz;
+  const sx = T3[T_SX];
+  const sy = T3[T_SY];
+  cam.position.set(view.targetX + ox + BA[0] * sx + BA[3] * sy, oy + BA[1] * sx + BA[4] * sy, view.targetZ + oz + BA[2] * sx + BA[5] * sy);
+  if (T3[T_SYAW] !== 0 || T3[T_SPIT] !== 0 || T3[T_SROLL] !== 0) {
+    const hx = T3[T_SPIT] * DEG * 0.5;
+    const hy = T3[T_SYAW] * DEG * 0.5;
+    const hz = T3[T_SROLL] * DEG * 0.5;
+    const n = 1 / Math.sqrt(1 + hx * hx + hy * hy + hz * hz);
+    rollQuat._x = hx * n;
+    rollQuat._y = hy * n;
+    rollQuat._z = hz * n;
+    rollQuat._w = n;
+    cam.quaternion.multiplyQuaternions(baseQuat, rollQuat);
+  } else {
+    cam.quaternion.copy(baseQuat);
+  }
+  const zoom = 1 + S[PUNCH_NOW] * intensity; // coup de zoom (coffre, palier) : l'ouverture se resserre un instant
+  if (cam.fov !== T3[T_FOV] || zoom !== S[LAST_ZOOM]) {
+    cam.fov = T3[T_FOV];
+    cam.zoom = zoom;
+    S[LAST_ZOOM] = zoom;
+    cam.updateProjectionMatrix();
+  }
+  quad();
+  if (FD0 !== null) {
+    FD0.value.x = cam.position.x;
+    FD0.value.y = cam.position.y;
+    FD0.value.z = cam.position.z;
+    FD0.value.w = 1;
+    FD1.value.x = P.x;
+    FD1.value.y = CAM3P.pivot * 0.6;
+    FD1.value.z = P.z;
+  }
+}
+
+/** ecranT en 3P : vraie projection (sans la secousse ni le coup de zoom). */
+function ecranT3P(T) {
+  const wx = T[0] - view.targetX - T3[T_OX];
+  const wy = T[1] - T3[T_OY];
+  const wz = T[2] - view.targetZ - T3[T_OZ];
+  let prof = -(wx * BA[6] + wy * BA[7] + wz * BA[8]);
+  T[5] = prof > 1e-3 ? 1 : 0;
+  if (prof < 1e-3) prof = 1e-3;
+  const tv = T3[T_TAN];
+  const cx = view.widthPx * 0.5;
+  const cy = view.heightPx * 0.5;
+  T[3] = cx + ((wx * BA[0] + wy * BA[1] + wz * BA[2]) / (prof * tv * (view.widthPx / view.heightPx))) * cx;
+  T[4] = cy - ((wx * BA[3] + wy * BA[4] + wz * BA[5]) / (prof * tv)) * cy;
+}
+
+/** rayonSol en 3P : rayon de l'œil secoué (translation) par le pixel SG[0], SG[1] jusqu'au sol → SG[2], SG[3]. */
+function rayonSol3P() {
+  const za = S[LAST_ZOOM] > 0 ? S[LAST_ZOOM] : 1;
+  const xn = (SG[0] - view.widthPx * 0.5) / (view.widthPx * 0.5);
+  const yn = (view.heightPx * 0.5 - SG[1]) / (view.heightPx * 0.5);
+  const tv = T3[T_TAN] / za;
+  const th = tv * (view.widthPx / view.heightPx);
+  const ex = view.targetX + T3[T_OX] + BA[0] * T3[T_SX] + BA[3] * T3[T_SY];
+  const ey = T3[T_OY] + BA[1] * T3[T_SX] + BA[4] * T3[T_SY];
+  const ez = view.targetZ + T3[T_OZ] + BA[2] * T3[T_SX] + BA[5] * T3[T_SY];
+  const dx = -BA[6] + BA[0] * xn * th + BA[3] * yn * tv;
+  const dy = -BA[7] + BA[1] * xn * th + BA[4] * yn * tv;
+  const dz = -BA[8] + BA[2] * xn * th + BA[5] * yn * tv;
+  let t = dy < -1e-4 ? ey / -dy : 1e4;
+  if (t > 400) t = 400;
+  SG[2] = ex + dx * t;
+  SG[3] = ez + dz * t;
+}
+
+/** Suivi 3P : la cible est le héros à chaque image (aucun retard, aucune avance) ; seuls les sauts sont rattrapés. */
+function suivi3P() {
+  absorberSaut(); // § E5.AB.10 : dash et téléportations rattrapés en douceur (Femz, 22/11)
+  S[SUIVI_X] = P.x;
+  S[SUIVI_Z] = P.z;
+  S[LAST_PX] = P.x;
+  S[LAST_PZ] = P.z;
+  S[LEAD_X] = 0;
+  S[LEAD_Z] = 0;
+  S[LEAD_TX] = 0;
+  S[LEAD_TZ] = 0;
+  pasRattrapage();
+  regarder(); // § E5.AK
+}
+
+/** Pas 3P : souris (lacet, tangage), distance (molette, boss, bord de l'arène), secousses, atterrissage. 1 = base à refaire. */
+function pas3P() {
+  const dt = S[DT_];
+  let r = 0;
+  if (ROT !== null && (ROT[0] !== 0 || ROT[1] !== 0)) {
+    const mx = ROT[0];
+    const my = ROT[1];
+    ROT[0] = 0;
+    ROT[1] = 0;
+    if (mx === mx && my === my) {
+      const mul = SENSIBILITE_SOURIS.mul; // § E5.AG
+      let g = S[YAW_GOAL] - mx * CAM3P.sensibilite.lacet * mul; // souris à droite → la vue tourne à droite
+      while (g > 540) g -= 360;
+      while (g < -540) g += 360;
+      S[YAW_GOAL] = g;
+      let t = T3[T_TANG] + my * CAM3P.sensibilite.tangage * mul; // souris vers le bas → la vue plonge
+      if (t < CAM3P.tangage.min) t = CAM3P.tangage.min;
+      else if (t > CAM3P.tangage.max) t = CAM3P.tangage.max;
+      if (t !== T3[T_TANG]) {
+        T3[T_TANG] = t;
+        r = 1;
+      }
+    }
+  }
+  if (S[YAW_NOW] !== S[YAW_GOAL] || S[YAW_VEL] !== 0) {
+    S[YAW_NOW] = S[YAW_GOAL]; // aucun lissage : la rotation suit la souris à l'image (référence : rotation posée)
+    S[YAW_VEL] = 0;
+    r = 1;
+  }
+  // distance : demandée (+ recul du boss final), bornée par le bord de l'arène, puis lissée (≈ 0,1 s pour raccourcir)
+  const O = CAM3P.obstruction;
+  let voulu = T3[T_DGOAL] + (ZOOM_PLAFOND[0] > 0 ? CAM3P.boss.recul : 0);
+  const lim = WORLD.half - O.bord;
+  let dmax = 1e9;
+  const dxz = T3[T_DIRX];
+  const dzz = T3[T_DIRZ];
+  if (dxz > 1e-6) dmax = (lim - view.targetX) / dxz;
+  else if (dxz < -1e-6) dmax = (-lim - view.targetX) / dxz;
+  if (dzz > 1e-6) {
+    const m = (lim - view.targetZ) / dzz;
+    if (m < dmax) dmax = m;
+  } else if (dzz < -1e-6) {
+    const m = (-lim - view.targetZ) / dzz;
+    if (m < dmax) dmax = m;
+  }
+  T3[T_DMAX] = dmax;
+  if (dmax < voulu) voulu = dmax;
+  if (voulu < O.distanceMin) voulu = O.distanceMin;
+  const ecart = voulu - T3[T_DIST];
+  if (ecart !== 0) {
+    let k = dt * (ecart < 0 ? O.raccourcir : O.rallonger);
+    if (k > 1) k = 1;
+    let d = T3[T_DIST] + ecart * k;
+    if (d - voulu < 1e-4 && d - voulu > -1e-4) d = voulu; // arrivé : valeur exacte
+    T3[T_DIST] = d;
+  }
+  // à-coup d'atterrissage : l'abaissement visé retombe, l'œil le suit
+  if (T3[T_BOBV] !== 0 || T3[T_BOB] !== 0) {
+    const AT = CAM3P.atterrissage;
+    let k = dt * AT.retour;
+    if (k > 1) k = 1;
+    T3[T_BOBV] -= T3[T_BOBV] * k;
+    k = dt * AT.suivi;
+    if (k > 1) k = 1;
+    T3[T_BOB] += (T3[T_BOBV] - T3[T_BOB]) * k;
+    if (T3[T_BOBV] < 1e-5 && T3[T_BOB] < 1e-5 && T3[T_BOB] > -1e-5) {
+      T3[T_BOBV] = 0;
+      T3[T_BOB] = 0;
+    }
+  }
+  // secousses : trois familles, enveloppe montée / descente × bruit lissé (table partagée, décalée par famille)
+  if (T3[T_REC] > 0) T3[T_REC] -= dt;
+  let sx = 0;
+  let sy = 0;
+  let syaw = 0;
+  let spit = 0;
+  let sroll = 0;
+  for (let f = 0; f < 3; f++) {
+    const o = f * 3;
+    if (!(SF[o] > 0)) continue;
+    const F = FAM[f];
+    SF[o + 1] += dt;
+    const age = SF[o + 1];
+    let e;
+    if (age < F.montee) {
+      const u = age / F.montee;
+      e = u * u * (3 - 2 * u);
+    } else {
+      const u = (age - F.montee) / F.descente;
+      if (u >= 1) {
+        SF[o] = 0;
+        continue;
+      }
+      e = (1 - u) * (1 - u);
+    }
+    const a = SF[o] * e * intensity;
+    SF[o + 2] += dt * F.frequence;
+    const t = SF[o + 2] + f * 61;
+    const i = Math.floor(t);
+    let fr = t - i;
+    fr = fr * fr * (3 - 2 * fr);
+    const i0 = i & (NOISE_N - 1);
+    const i1 = (i + 1) & (NOISE_N - 1);
+    const n0 = noise[i0] + (noise[i1] - noise[i0]) * fr;
+    const n1 = noise[NOISE_N + i0] + (noise[NOISE_N + i1] - noise[NOISE_N + i0]) * fr;
+    const n2 = noise[2 * NOISE_N + i0] + (noise[2 * NOISE_N + i1] - noise[2 * NOISE_N + i0]) * fr;
+    sx += a * F.deplacement * n0;
+    sy += a * F.deplacement * n1;
+    syaw += a * F.rotation * n1;
+    spit += a * F.rotation * n0;
+    sroll += a * F.roulis * n2;
+  }
+  T3[T_SX] = sx;
+  T3[T_SY] = sy;
+  T3[T_SYAW] = syaw;
+  T3[T_SPIT] = spit;
+  T3[T_SROLL] = sroll;
+  return r;
+}
+
+/** Enveloppe courante de la famille f (0..1) × sa force : sert à ne remplacer une secousse que par une plus forte. */
+function secousseCourante(f) {
+  const o = f * 3;
+  if (!(SF[o] > 0)) return 0;
+  const F = FAM[f];
+  const age = SF[o + 1];
+  if (age < F.montee) return SF[o];
+  const u = (age - F.montee) / F.descente;
+  return u >= 1 ? 0 : SF[o] * (1 - u) * (1 - u);
+}
+
+/** Lance la secousse de la famille f (0 dégât, 1 explosion, 2 annonce) de force `force` (événement, pas par image). */
+function declencher(f, force) {
+  if (!(force > 0)) return;
+  if (force < secousseCourante(f)) return;
+  const o = f * 3;
+  SF[o] = force;
+  SF[o + 1] = 0;
+  N3[f]++;
+}
+
+/** Trauma accordé (addTrauma) → famille de la 3P. Tirs et morts de robots : rien. */
+function secouer3P(source, grant) {
+  const CS = CAM3P.secousses;
+  if (source === TRAUMA.PLAYER_HIT) {
+    if (T3[T_REC] > 0) {
+      N3[3]++; // recharge : ignorée
+      return;
+    }
+    T3[T_REC] = CS.recharge;
+    declencher(0, CS.degat.force);
+  } else if (source === TRAUMA.PLAYER_EXPLOSION || source === TRAUMA.ENEMY_EXPLOSION) {
+    let k = grant / CS.reference.explosion;
+    if (k > 1) k = 1;
+    if (source === TRAUMA.PLAYER_EXPLOSION) k *= CS.joueurMul;
+    declencher(1, CS.explosion.force * k);
+  } else if (source === TRAUMA.BOSS) {
+    let k = grant / CS.reference.annonce;
+    if (k > 1) k = 1;
+    declencher(2, CS.annonce.force * k);
+  }
+}
+
+/** Nouvelle partie : secousses et à-coup éteints, tangage d'origine, distance posée sur la demandée. */
+function reset3P() {
+  SF.fill(0);
+  T3[T_SX] = 0;
+  T3[T_SY] = 0;
+  T3[T_SYAW] = 0;
+  T3[T_SPIT] = 0;
+  T3[T_SROLL] = 0;
+  T3[T_BOB] = 0;
+  T3[T_BOBV] = 0;
+  T3[T_REC] = 0;
+  T3[T_TANG] = CAM3P.tangage.defaut;
+  T3[T_DIST] = T3[T_DGOAL];
+}
+
+/** Réglage « 3e personne » (true) ; hors combat (réglage, chargement). À appeler AVANT setOrbite (main.setDeplacement). */
+export function setMode3P(on) {
+  const v = on ? 1 : 0;
+  if (MODE3P[0] === v) return;
+  MODE3P[0] = v;
+  S[YAW_GOAL] = S[YAW_NOW];
+  S[YAW_VEL] = 0;
+  reset3P();
+  if (v === 1) ORBITE[0] = 1;
+  else if (camPersp !== null) {
+    camPersp.fov = CAMERA_3P.perspective.fovDeg; // l'ancienne Caméra libre retrouve son ouverture
+    camPersp.zoom = 1;
+    camPersp.updateProjectionMatrix();
+    if (FD0 !== null) FD0.value.w = 0;
+  }
+  S[LAST_ZOOM] = -1;
+  if (camPersp === null) return;
+  base();
+  place();
+}
+
+export function getMode3P() {
+  return MODE3P[0] === 1;
+}
+
+/** Réglage « Champ de vision » (ouverture verticale, °), borné. */
+export function setFov3P(deg) {
+  if (!Number.isFinite(deg)) return false;
+  const F = CAM3P.fov;
+  const v = deg < F.min ? F.min : deg > F.max ? F.max : deg;
+  T3[T_FOV] = v;
+  T3[T_TAN] = Math.tan((v * Math.PI) / 360);
+  if (MODE3P[0] === 1 && camPersp !== null) {
+    base();
+    place();
+  }
+  return true;
+}
+
+export function getFov3P() {
+  return T3[T_FOV];
+}
+
+/** Molette en 3P : n crans entiers (positif = plus près) ; la distance les rejoint en douceur. Appelé à chaque image. */
+export function addDistanceCrans(n) {
+  if (n === 0) return;
+  const D = CAM3P.distance;
+  let d = T3[T_DGOAL] - n * D.cran;
+  if (!(d > D.min)) d = D.min;
+  else if (d > D.max) d = D.max;
+  T3[T_DGOAL] = d;
+}
+
+/** Distance demandée (m), bornée ; immediat : posée sans transition (chargement). */
+export function setDistance3P(d, immediat = false) {
+  if (!Number.isFinite(d)) return false;
+  const D = CAM3P.distance;
+  T3[T_DGOAL] = d < D.min ? D.min : d > D.max ? D.max : d;
+  if (immediat) T3[T_DIST] = T3[T_DGOAL];
+  return true;
+}
+
+export function getDistance3P() {
+  return T3[T_DGOAL];
+}
+
+/** Tests : tangage posé (°), borné. */
+export function setTangage3P(deg) {
+  if (!Number.isFinite(deg)) return false;
+  const G = CAM3P.tangage;
+  T3[T_TANG] = deg < G.min ? G.min : deg > G.max ? G.max : deg;
+  if (MODE3P[0] === 1 && camPersp !== null) {
+    base();
+    place();
+  }
+  return true;
+}
+
+/** À-coup d'atterrissage (bond du Bastion, dash-agents.onde). */
+export function atterrir() {
+  if (MODE3P[0] !== 1) return;
+  T3[T_BOBV] = CAM3P.atterrissage.amplitude * intensity;
+  N3[4]++;
+}
+
+/** Uniformes du fondu du décor (materiaux.js) : œil + actif, point visé sur l'agent. À l'initialisation (world.init). */
+export function lierFondu(u0, u1) {
+  FD0 = u0;
+  FD1 = u1;
+}
+//#endregion e6:CAM3P
+
 export function inspect(out) {
   out.pitchDeg = S[PITCH_NOW]; // § E3.L
   out.pitchGoalDeg = S[PITCH_GOAL];
@@ -1312,6 +1850,9 @@ export function inspect(out) {
   out.empreinte = { halfW: view.halfW, halfD: view.halfD, prochD: view.prochD, loinD: view.loinD, visHalfW: view.visHalfW, visHalfD: view.visHalfD, visProchD: view.visProchD };
   out.targetX = view.targetX;
   out.targetZ = view.targetZ;
+  //#region e6:CAM3P
+  out.cam3p = MODE3P[0] === 1 ? { tangage: T3[T_TANG], distance: T3[T_DIST], distanceVoulue: T3[T_DGOAL], distanceLibre: T3[T_DMAX], fov: T3[T_FOV], axeDeg: T3[T_PHI], oeilX: view.targetX + T3[T_OX], oeilY: T3[T_OY], oeilZ: view.targetZ + T3[T_OZ], bob: T3[T_BOB], secousse: { lacet: T3[T_SYAW], tangage: T3[T_SPIT], roulis: T3[T_SROLL], x: T3[T_SX], y: T3[T_SY] }, familles: [SF[0], SF[3], SF[6]], acceptees: [N3[0], N3[1], N3[2]], ignoreesRecharge: N3[3], atterrissages: N3[4] } : null;
+  //#endregion e6:CAM3P
   // § E4.F (tests) : repère du champ de jeu — rectangle au sol où un robot est « dans le champ »
   out.field = { halfW: view.halfW, halfD: view.halfD, rightX: view.rightX, rightZ: view.rightZ, upX: view.upX, upZ: view.upZ, gph: view.groundPerHeight };
   const granted = {};

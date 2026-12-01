@@ -20,11 +20,21 @@ import { CARRY } from './config.js'; // § E5.X4 (audit F5) : bannières des rob
 const KICKER_RESTE = CARRY.kicker.replace(/ : $/, ''); // surtitres tels que showBanner les coupe (avant « : »)
 const KICKER_REGROUPES = CARRY.mergeKicker.replace(/ : $/, '');
 import { PALIERS_VAGUES } from './config.js'; // § E5.V : titre « Décryptage », piste du palier
+import { DESIGN } from './config.js'; // § E6.DESIGN : ombres portées des médaillons du HUD7 déclarées décoratives
+// § E6.DESIGN : la lueur « look glow v2 » des cases de la fiche (::after, 1,2 × le biseau autour de la case) est un halo
+// déclaré (classe de DESIGN.deco) ; classes faites une fois
+const CLS_FICHE_ARME = 'sr-fiche-arme ' + DESIGN.deco.apres;
+const CLS_FICHE_ARME_EVO = 'sr-fiche-arme sr-evo ' + DESIGN.deco.apres;
+const CLS_FICHE_ARME_VIDE = 'sr-fiche-arme sr-vide ' + DESIGN.deco.apres;
+const CLS_FICHE_O = ['sr-fiche-o ' + DESIGN.deco.apres, 'sr-fiche-o sr-vide ' + DESIGN.deco.apres];
 import { BOSS_IDENTITE, bossNomRang } from './config.js'; // 20/11 : « BOSS » = catégorie, le boss 1 = OVERCLOCK
+import { ARMES_C4, COFFRES_C6, MARCHAND_C6 } from './config.js'; // § E6.C6 : coffres et marchand en niveaux écrits
+import { CARTES_C3 } from './config.js'; // § E6.C3 : cartes de niveau sans rareté, 4e carte, « Nouveau ! », niveau → niveau
+import { PASSIFS_C5, texteBonusC5 } from './config.js'; // § E6.C5 : passifs unifiés (bonus dans la rangée, niveaux)
 import { AGENTS, AGENT_COUNT, AGENT_SCREEN, CHOICES, PLAYER, PORTRAIT, WEAPON_KEYS, agentSignature } from './config.js'; // § E2.D ; PORTRAIT : planche animée de la fiche (18/11)
 import { ELITES } from './config.js'; // § E3.A : gros lot (coffres de 3 ou 5 lots)
 import { FUSIONS, ITEMS, ITEM_COUNT, ITEM_ICONS, ITEM_RULES, itemText, TEXTES_N } from './config.js'; // § E2.F : rangée d'objets du HUD, cartes d'objet, fiche
-import { UTIL, UTILITIES, UTILITY_ICONS } from './config.js'; // § E3.C : rangée des effets à durée
+import { UTIL, UTILITIES, UTILITY_ICONS, UTIL_COUNT } from './config.js'; // § E3.C : rangée des effets à durée
 import { caseSlot, initPuce, paintPuce, piste, pistes, puce, puceStep } from './ui-carte.js'; // § E3.J : composants de l'interface carte mère
 import { FUSION_SCREEN, RARITY, UI_CARTE } from './config.js';
 import { EVOLUTIONS, EVOLUTION_RULES, EVOLUTION_UI, LOT_EVOLUTION } from './config.js';
@@ -32,10 +42,10 @@ import { creerFormule, evolutionDeArme, recetteEvolution, recetteFusion } from '
 import { RECHARGE, RECHARGES } from './config.js'; // § E3.H : jauge horloge des sources à recharge ; § E4.G : ligne Action
 import { TOUCHES } from './config.js'; // § E4.D : toutes les touches réglables (bloc « Touches » de la pause)
 import { HUB } from './config.js'; // § E4.B : le hub « Noyau »
-import { VITRINE, skinsDe } from './config.js'; // Écran Agents (tâche 5) : fond peint, cartes précalculées, nombre de skins
+import { AGENT_PAGE, VITRINE, skinsDe } from './config.js'; // Écran Agents (§ E6.U5) : cartes précalculées, skins, colonnes
 import { SILHOUETTE } from './config.js'; // § E4.L.2 : silhouette pleine des agents verrouillés
 import * as hub from './ui-hub.js'; // § E4.B : construit le hub (comme ui-carte.js pour les composants)
-import * as ficheUI from './ui-agents-fiche.js'; // Écran Agents (tâche 6) : la fiche perso
+import * as agentsUI from './ui-agents.js'; // § E6.U5 : l'écran Agents en une page (cartes, agent, carte d'infos, skins)
 import * as bilanUI from './ui-bilan.js'; // § E4.C : bilan par arme et Cycles de l'écran de fin
 import * as notes from './ui-notes.js'; // § E4.I.6 : notes de version de l'écran titre
 import { PATCHNOTES_UI } from './config.js'; // § E4.I.6
@@ -52,6 +62,18 @@ import { JOURNAL } from './config.js'; // § E5.X10 : « Copier mes stats » (pa
 // N », prix qui tremble au refus). Compteurs entiers lus à chaque image, DOM écrit seulement quand un entier change.
 import { ACTIONS_IMPOSSIBLES as X6C, BUY as X6_BUY } from './config.js';
 import { REFUS_X6 } from './state.js';
+import * as ascHud from './ui-ascension.js'; // § E6.C10 : jauge d'Ascension du HUD, notifications de palier et de jauge pleine
+import * as deblocages from './ui-deblocages.js'; // § E6.C12 : fenêtres d'une ligne par déblocage (G18)
+import * as retours from './ui-retours.js'; // § E6.RB : bandeau du bonus ramassé, fiche d'alerte des anomalies
+//#region e6:U6
+import * as u6 from './ui-u6.js'; // § E6.U6 : rareté A, coffre C, cartes B, Décryptage A, écran de fin A, HUD qui glisse
+import * as coffre2 from './ui-coffre2.js'; // § E6.COFFRE2 : l'écran du coffre v2 (kit UI pixel)
+import { COFFRE2 } from './config.js'; // § E6.COFFRE2
+import { UI_U6, niveauxLotC6 } from './config.js';
+import { UI_U7, rareteNiveauArme, libellePlafondU7 } from './config.js';
+import * as u7ui from './ui-u7.js'; // § E6.U7 : passifs et réparation au Décryptage // § E6.U7 : arme de départ Brut, couleurs des niveaux = raretés
+//#endregion e6:U6
+import { ASC, ASC_PALIER_CADENCE } from './state.js'; // § E6.C10 : cadence du palier de l'Éclaireur (CARACTÉRISTIQUES)
 // (ui.js n'importe que config.js, state.js et ses composants : la jauge de la Frappe passe par weapons.frappeCran et
 // les compteurs du terminal par ctx.terminal.TX6)
 const X6_TREMBLE = ['sr-x6-tremble-a', 'sr-x6-tremble-b'];
@@ -159,6 +181,7 @@ const SCALE_BOSS = scaleTable(UI.bossBarStep);
 const XP_Q = SCALE_XP.length - 1;
 const HP_Q = SCALE_HP.length - 1;
 const DASH_Q = SCALE_DASH.length - 1;
+const PCT_DASH = SCALE_DASH.map((_, q) => ((q / DASH_Q) * 100).toFixed(1) + '%'); // § E6.HUD7 d3 : part rechargée (chaînes préparées)
 const BOSS_Q = SCALE_BOSS.length - 1;
 
 // Flèches : chaînes « N px » (0 à UI.arrows.pxCacheSize − 1) et « N deg » (−180 à 180). Hors table (fenêtre de plus
@@ -250,7 +273,7 @@ const CLS_BOSS = ['sr-boss', 'sr-boss sr-shielded'];
 // Libellé de la barre du boss par rang (« BOSS », puis « BOSS v2.0 »… : une mise à jour du programme) et positions des
 // repères en pourcentage : chaînes créées une fois.
 const BOSS_NAMES = [];
-for (let r = 0; r <= 60; r++) BOSS_NAMES.push(bossNomRang(r)); // BOSS_IDENTITE (20/11)
+for (let r = 0; r <= 60; r++) BOSS_NAMES.push(bossNomVersion(r)); // BOSS_IDENTITE (20/11) ; § E6.C2b : le nom du boss final est lu à son apparition
 const PERCENT = [];
 for (let k = 0; k <= 100; k++) PERCENT.push(k + '%');
 // Chrono : « m:ss » de 0 à WAVES.clock.max secondes, chaînes créées une fois (aucune chaîne construite en combat).
@@ -353,8 +376,16 @@ function comboCran(k, cb, node) {
 const PAL_MAX_NIV = 64;
 const PAL_DE_NIV = new Int8Array(PAL_MAX_NIV + 1);
 for (let n = 0; n <= PAL_MAX_NIV; n++) PAL_DE_NIV[n] = palierNiveau(n);
-const CLS_SLOT_PAL = HUD_PALIERS.map((p, k) => CLS_SLOT + ' sr-pal-' + k);
-const CLS_SLOT_ROOT_PAL = HUD_PALIERS.map((p, k) => CLS_SLOT_ROOT + ' sr-pal-' + k);
+// § E6.U7 (Femz, 30/11) : la couleur d'une arme suit son niveau ÉCRIT (1 à 8) dans l'échelle des raretés
+// (UI_U7.niveauRarete : gris Brut … or Légendaire au niveau 8) — plus les 7 paliers de HUD_PALIERS (rouge au niveau 8)
+const PAL_U7 = UI_U7.actif;
+const PAL_COUL = PAL_U7 ? RARITIES.map((r) => '#' + (r.color >>> 0).toString(16).padStart(6, '0')) : HUD_PALIERS.map((p) => p.couleur);
+/** Indice de couleur (PAL_COUL) d'une arme : rangs = niveau des rangs (weapons.getWeaponLevel), ecrit = niveau écrit. */
+function palArme(rangs, ecrit) {
+  return PAL_U7 ? rareteNiveauArme(ecrit) : PAL_DE_NIV[rangs < 1 ? 1 : rangs < PAL_MAX_NIV ? rangs : PAL_MAX_NIV];
+}
+const CLS_SLOT_PAL = PAL_COUL.map((p, k) => CLS_SLOT + ' sr-pal-' + k);
+const CLS_SLOT_ROOT_PAL = PAL_COUL.map((p, k) => CLS_SLOT_ROOT + ' sr-pal-' + k);
 const CLS_SLOT_PAL_EVO = CLS_SLOT_PAL.map((c) => c + ' sr-evo'); // 21/11 : arme évoluée, case dorée
 const CLS_SLOT_ROOT_PAL_EVO = CLS_SLOT_ROOT_PAL.map((c) => c + ' sr-evo');
 const lastSlotPal = new Int8Array(16).fill(-2); // palier affiché par emplacement (−1 : vide ; −2 : à écrire)
@@ -389,6 +420,7 @@ let palVague = -1; // § E5.L : vague du libellé écrit
 let palDec = null; // § E5.L (A9) : libellé de la piste (« Marchand après la vague 4 »)
 const CLS_BLOC = ['sr-bloc-vague', 'sr-bloc-vague sr-bloc-alerte', 'sr-bloc-vague sr-bloc-alerte sr-bloc-boss']; // état du chrono 0, 1, 2
 let recordNum, recordChip, bossName, bossTickEnrage; // § E1.D
+let bossTickP2 = null; // § E6.C2b : repère de la phase 2 de la barre du boss
 let bossMod = null;
 let hudCarte = null; // § E3.J : calque des pistes et de la puce (porte --sr-puce et --sr-puce-s)
 let bannerEl, bannerLabel, bannerKicker, bannerSous, countdownEl;
@@ -436,6 +468,13 @@ const CLS_ITEM = ['sr-item', 'sr-item sr-item-wait', 'sr-item sr-empty'];
 const ITEM_HREF = ITEMS.map((I) => '#sr-m-' + I.key).concat(FUSIONS.map((F) => '#sr-m-' + F.key)); // § E3.F : icône propre de l'objet né
 const ITEM_COLOR = ITEMS.map((I) => hexColor(RARITIES[I.tier].color)).concat(FUSIONS.map(() => hexColor(RARITIES[4].color)));
 const ITEM_TITLE = ITEMS.map((I) => I.name).concat(FUSIONS.map((F) => F.name));
+// § E6.C5 : un bonus pris occupe une case de la rangée des passifs (ITEM_COUNT + FUSIONS.length + b)
+const PB_UI = ITEM_COUNT + FUSIONS.length;
+for (const B of PROGRESSION.bonuses) {
+  ITEM_HREF.push('#sr-b-' + B.key); // les 10 bonus ont leur icône (BONUS_ICONS, plus bas)
+  ITEM_COLOR.push(hexColor(PASSIFS_C5.couleurBonus));
+  ITEM_TITLE.push(B.name);
+}
 // 21/11 : recette d'une arme en formule à icônes — fabrique commune src/ui-recette.js (Noyau compris)
 function hexColor(n) {
   return '#' + (n >>> 0).toString(16).padStart(6, '0');
@@ -478,7 +517,9 @@ const SPRITE =
   '<symbol id="sr-w5" viewBox="0 0 24 24"><path d="M21.5 2.5 20 10l-7.5 7.5-6-6L14 4z"/><path d="M6.5 11.5 2 12.5l3.2 3.2zM12.5 17.5l-1 4.5-3.2-3.2z" fill-opacity=".6"/>' +
   '<path d="M7 14l3 3-7.5 4.5z" fill-opacity=".4"/></symbol>' +
   // bonus : blindage renforcé
-  '<symbol id="sr-b-maxHp" viewBox="0 0 24 24"><path d="M12 2 3.5 5.2v6.6L12 22z" fill-opacity=".55"/><path d="M12 2l8.5 3.2v6.6L12 22z"/></symbol>' +
+  // liquide de refroidissement (Femz, 28/11 : ex-« Blindage renforcé ») : flacon, goutte en creux dans le liquide
+  '<symbol id="sr-b-maxHp" viewBox="0 0 24 24"><path d="M9 1.5h6v3.5H9z" fill-opacity=".7"/><path d="M5 8.5 8.5 6h7L19 8.5V11H5z" fill-opacity=".45"/>' +
+  '<path fill-rule="evenodd" d="M5 11h14v9.5L17.5 22h-11L5 20.5zM12 12.8l-2.6 3.9a2.6 2.6 0 1 0 5.2 0z"/></symbol>' +
   // servomoteurs
   '<symbol id="sr-b-moveSpeed" viewBox="0 0 24 24"><path d="M2 4.5h4.5L13 12l-6.5 7.5H2L8.5 12z" fill-opacity=".55"/><path d="M11 4.5h4.5L22 12l-6.5 7.5H11l6.5-7.5z"/></symbol>' +
   // apprentissage (§ E5.Z, gain d'XP ; l'aimant avant) : une gemme et une flèche qui monte
@@ -581,18 +622,18 @@ const GRILLES = {
     '............',
   ],
   // bonus passifs
-  'sr-b-maxHp': [
-    '.##########.',
-    '.####..####.',
-    '.####..####.',
-    '.##......##.',
-    '.##......##.',
-    '..###..###..',
-    '..###..###..',
-    '...######...',
+  'sr-b-maxHp': [ // flacon de liquide de refroidissement (Femz, 28/11), goutte en creux
+    '....####....',
     '....####....',
     '.....##.....',
-    '............',
+    '...######...',
+    '..#......#..',
+    '..########..',
+    '..###..###..',
+    '..##....##..',
+    '..##....##..',
+    '..###..###..',
+    '..########..',
     '............',
   ],
   'sr-b-moveSpeed': [
@@ -805,6 +846,40 @@ function el(tag, cls, text) {
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
+}
+
+/**
+ * § E6.U7 — icône de bouclier en pixels (UI_U7.bouclier.grille), un <rect> par suite de pixels pleins d'une ligne,
+ * fill: currentColor (la couleur du libellé « BOUCLIER »). Construite une fois (ui.init).
+ */
+function iconeBouclierU7() {
+  const G = UI_U7.bouclier.grille;
+  const w = G[0].length;
+  const s = document.createElementNS(SVG_NS, 'svg');
+  s.setAttribute('class', 'u7-bouclier');
+  s.setAttribute('viewBox', '0 0 ' + w + ' ' + G.length);
+  s.setAttribute('aria-hidden', 'true');
+  s.setAttribute('shape-rendering', 'crispEdges');
+  s.style.width = w * UI_U7.bouclier.pixelRem + 'rem';
+  s.style.height = G.length * UI_U7.bouclier.pixelRem + 'rem';
+  for (let y = 0; y < G.length; y++) {
+    for (let x = 0; x < w; ) {
+      if (G[y][x] !== '#') {
+        x++;
+        continue;
+      }
+      let n = 0;
+      while (x + n < w && G[y][x + n] === '#') n++;
+      const r = document.createElementNS(SVG_NS, 'rect');
+      r.setAttribute('x', String(x));
+      r.setAttribute('y', String(y));
+      r.setAttribute('width', String(n));
+      r.setAttribute('height', '1');
+      s.appendChild(r);
+      x += n;
+    }
+  }
+  return s;
 }
 
 /** Icône : <svg><use href="#id"></svg>. Renvoie le <svg> ; son <use> est son premier enfant. */
@@ -1067,6 +1142,9 @@ let cursEl = null;
 let cursOn = false;
 let plaqueEl = null;
 let plaqueOn = false;
+let retEl = null; // § E6.CAM3P : réticule de la 3e personne
+let retOn = false;
+let retAgent = -1;
 
 function chaineQuart(q) {
   return q >= 0 && q < PXQ.length ? PXQ[q] : q / 4 + 'px'; // hors table (fenêtre plus grande que l'écran) : rare
@@ -1083,6 +1161,18 @@ function construireCurseur() {
   cursEl.appendChild(el('span', 'sr-curseur-point'));
   cursEl.style.display = 'none';
   root.appendChild(cursEl); // par-dessus le HUD
+  //#region e6:CAM3P
+  // § E6.CAM3P : réticule discret au centre (3e personne) — le réticule de la DA, plus petit et estompé, jamais déplacé
+  retEl = el('div', 'sr-curseur sr-reticule3p');
+  retEl.setAttribute('aria-hidden', 'true');
+  retEl.style.setProperty('--taille', CAM3P.reticule.taillePx + 'px');
+  retEl.style.setProperty('--x', '50vw');
+  retEl.style.setProperty('--y', '50vh');
+  retEl.style.opacity = String(CAM3P.reticule.alpha);
+  for (let c = 0; c < 4; c++) retEl.appendChild(el('span', 'sr-curseur-coin sr-curseur-c' + c));
+  retEl.style.display = 'none';
+  root.appendChild(retEl);
+  //#endregion e6:CAM3P
   plaqueEl = el('div', 'sr-verrou-plaque', CAMERA_3P.textes.reprendre);
   plaqueEl.style.display = 'none';
   root.appendChild(plaqueEl);
@@ -1098,6 +1188,17 @@ function updateCurseur() {
     plaqueOn = plaque;
     plaqueEl.style.display = plaque ? '' : 'none';
   }
+  //#region e6:CAM3P
+  const ret = V.reticuleVisible ? V.reticuleVisible() : false;
+  if (ret !== retOn) {
+    retOn = ret;
+    retEl.style.display = ret ? '' : 'none';
+  }
+  if (ret && retAgent !== run.agent) {
+    retAgent = run.agent;
+    retEl.style.setProperty('--ac', hex((AGENTS[run.agent] || AGENTS[0]).accent));
+  }
+  //#endregion e6:CAM3P
   const on = V.curseurVisible();
   if (on !== cursOn) {
     cursOn = on;
@@ -1124,7 +1225,7 @@ function updateCurseur() {
 
 /** Tests : curseur du jeu affiché (position posée en px CSS) et plaque. */
 export function curseurInspect() {
-  return { visible: cursOn, x: cursDernier[0] / 4, y: cursDernier[1] / 4, plaque: plaqueOn, texte: plaqueEl ? plaqueEl.textContent : '' };
+  return { visible: cursOn, x: cursDernier[0] / 4, y: cursDernier[1] / 4, plaque: plaqueOn, texte: plaqueEl ? plaqueEl.textContent : '', reticule3p: retOn }; // § E6.CAM3P : réticule
 }
 //#endregion e5:AB-camera-3p
 
@@ -1167,6 +1268,7 @@ const texteSensi = (t) => Math.round(sensiDePosition(t) * 100) + ' %';
 // § E5.AB.13 (Femz, 22/11) : l'aide du réglage Déplacement décrit SEULEMENT l'option choisie, mise à jour au clic
 const aidesDeplacement = [];
 function aideDeplacement(cle) {
+  if (CAM3P.aides[cle]) return CAM3P.aides[cle]; // § E6.CAM3P : 3e personne, ancienne vue
   return cle === 'clavier' ? REGLAGES.aides.deplacementClavier : REGLAGES.aides.deplacementSouris;
 }
 function majAideDeplacement(cle) {
@@ -1218,7 +1320,15 @@ function buildParam() {
   const sensi = slider(L.sensibilite, (t) => actions.setSensibilite(sensiDePosition(Math.round(t * 100))), texteSensi);
   sensi.row.classList.add('sr-slider-sensi');
   paramLigne(cmd, L.sensibilite, A.sensibilite, sensi.row);
-  sliders.push({ graph, secousses, flashs, deplacement, volume, sfx, musique, sensi });
+  //#region e6:CAM3P
+  // § E6.CAM3P : « Champ de vision » de la 3e personne (ouverture verticale, °), sous la sensibilité
+  const F3 = CAM3P.fov;
+  const fovDe = (t) => Math.round((F3.min + t * (F3.max - F3.min)) / F3.pas) * F3.pas;
+  const fov3p = slider(L.fov3p, (t) => actions.setFov3P && actions.setFov3P(fovDe(t)), (t) => fovDe(t / 100) + '°');
+  fov3p.row.classList.add('sr-slider-fov3p');
+  paramLigne(cmd, L.fov3p, A.fov3p, fov3p.row);
+  //#endregion e6:CAM3P
+  sliders.push({ graph, secousses, flashs, deplacement, volume, sfx, musique, sensi, fov3p });
   // Commandes : le bloc des touches de la pause (§ E4.D), déplacé ici (une seule instance, ses écouteurs suivent)
   const touches = plis.find((x) => x.box.classList.contains('sr-pli-touches'));
   if (touches) {
@@ -1249,7 +1359,7 @@ function paramVoir(i) {
 /** § E5.R : ouvre la fenêtre Paramètres sur l'onglet i (0 Général, 1 Son, 2 Commandes). Vrai si elle est ouverte. */
 export function paramOuvrir(i = 0) {
   if (!paramEl) return false;
-  setSliders(lastSettings);
+  setSliders(actions && actions.reglages ? actions.reglages() : lastSettings); // réglages actuels (KiroSwich, 29/11)
   paramEl.style.display = '';
   paramVoir(i >= 0 && i < PARAM_ONGLETS.length ? i : 0);
   return true;
@@ -1320,6 +1430,7 @@ function paintChoix(boutons, cle) {
 import { CAMERA } from './config.js'; // § E3.L (import remonté par le module)
 import { REGLAGES } from './config.js'; // réglages de Femz (21/11)
 import { CAMERA_3P } from './config.js'; // § E5.AB : curseur du jeu sous verrou
+import { CAM3P } from './config.js'; // § E6.CAM3P : 3e personne (aide, champ de vision, réticule)
 const cameraRows = []; // une ligne par écran qui montre les réglages (titre, pause)
 
 /** « Caméra » : trois boutons Haute / Moyenne / Basse (CAMERA.reglages) ; touche C en partie. Init seulement. */
@@ -1384,6 +1495,10 @@ function setSliders(data) {
     if (typeof data.sensibilite === 'number' && s.sensi) {
       s.sensi.input.value = String(positionDeSensi(data.sensibilite)); // § E5.AG
       paintSlider(s.sensi);
+    }
+    if (typeof data.fov3p === 'number' && s.fov3p) {
+      s.fov3p.input.value = String(Math.round(((data.fov3p - CAM3P.fov.min) / (CAM3P.fov.max - CAM3P.fov.min)) * 100)); // § E6.CAM3P
+      paintSlider(s.fov3p);
     }
   }
 }
@@ -1468,6 +1583,7 @@ export function init(context) {
   const perVw = Math.ceil((sc.remPx / sc.designWidthPx) * 1e6 - 1e-6) / 1e4;
   rs.fontSize = 'clamp(' + sc.minRemPx + 'px, min(' + perVh + 'vh, ' + perVw + 'vw), ' + sc.maxRemPx + 'px)';
   stylesE5(rs); // § E5.E : paliers du HUD, couleurs du récap, pièce de la monnaie (une fois)
+  u6.init({ el, icon }); // § E6.U6 : couleurs de l'échelle de lumière, réglages en variables CSS
 
   const sprite = document.createElementNS(SVG_NS, 'svg');
   sprite.setAttribute('class', 'sr-sprite');
@@ -1478,6 +1594,19 @@ export function init(context) {
   buildHud();
   buildEffects(hud); // § E3.C : rangée des effets à durée (Décharge, Overclocking, Puissance de calcul)
   buildToast(); // § E4.A.6 : notification d'un succès
+  buildHudV7(); // § E6.HUD7 : HUD validé le 29/11 (réutilise les nœuds construits ci-dessus)
+  { // § E6.RB : bandeau des bonus ramassés (centre bas), fiche d'alerte (gauche), rappel parmi les pilules du haut
+    const puces = new Array(UTIL_COUNT).fill(null);
+    for (const f of effects) puces[f.id] = f.chipEl;
+    retours.build(hud, el, icon, ctx, effectsBox, puces);
+    // les pilules d'effet (top 4,125rem) recouvraient la piste du palier « Marchand après la vague N » (top 4,25rem) et
+    // l'étiquette « Initiation : vague N » / « Pixelz × N » (top 4,6rem) : toutes deux entrent dans la rangée des
+    // pilules, en tête — plus rien ne peut s'y chevaucher (ui-pile.css § E6.RB)
+    if (effectsBox !== null) {
+      if (initBox !== null) effectsBox.prepend(initBox);
+      if (palier !== null) effectsBox.prepend(palier);
+    }
+  }
 
   bannerEl = el('div', 'sr-banner');
   bannerLabel = el('span', 'sr-banner-label', '');
@@ -1506,6 +1635,7 @@ export function init(context) {
   fabriquerSilhouettes(); // § E4.L.2 : vignettes « silhouette pleine » des agents verrouillés (une fois, hors combat)
   plxInit(); // § E4.B.2 : prefers-reduced-motion, commun aux deux écrans à parallaxe
   majIndices(); // § E4.D : les aides montrent les touches réglées (stockage lu par input.init, appelé avant)
+  u6.ancrerHud(hud); // § E6.U6 : bord de sortie de chaque bloc du HUD (sr-ancre-*)
 }
 
 function buildHud() {
@@ -1556,9 +1686,11 @@ function buildHud() {
     term.appendChild(el('span', 'sr-pal-approche', X6C.terminal.approchez)); // § E5.X6 (D5) : à la place de la touche, hors de portée
     if (PALIERS_VAGUES.hud.terminalEffet) term.appendChild(el('span', 'sr-pal-effet', PALIERS_VAGUES.hud.terminalEffet.trim())); // § E5.L (A9) : ce qu'il apporte
     palDec = el('div', 'sr-pal-lab sr-pal-lab-dec', PALIERS_VAGUES.hud.decryptage);
+    if (!PALIERS_VAGUES.hud.marchandApres) palDec.style.display = 'none'; // § E6.RB (Femz, 02/12) : piste sans libellé
     palier.append(segs, palDec, term);
     hud.appendChild(palier);
   }
+  buildHudC2(); // § E6.C2 (G1) : temps total à côté du bloc de la vague, « Initiation » de l'autre côté
   const frag = el('span', 'sr-chip sr-frag');
   frag.appendChild(icon('sr-i-frag'));
   if (CARTE) {
@@ -1584,6 +1716,7 @@ function buildHud() {
   recordNum.textContent = UI.record.none;
   hud.appendChild(top);
   consignes.build(hud, el, ctx); // § E5.L : bulle de consigne, sous le héros
+  deblocages.build(hud, el, ctx); // § E6.C12 : fenêtres de déblocage, en haut à gauche
 
   bossBox = el('div', 'sr-boss');
   // 20/11 : « BOSS » (catégorie) en petit au-dessus du nom du boss (bossName : le nom seul, lu par les tests)
@@ -1600,6 +1733,7 @@ function buildHud() {
     const tick = el('div', 'sr-boss-tick');
     tick.style.left = phase2 * 100 + '%';
     bossBar.appendChild(tick);
+    bossTickP2 = tick; // § E6.C2b : replacé à l'apparition de chaque boss (66 % pour le boss final)
   }
   // § E1.D : repère du seuil d'enragement (rang 4 et suivants), placé à l'apparition du boss ; étiquette « BOUCLIER »
   // tant qu'un drone-bouclier vit (classe sr-shielded : barre hachurée).
@@ -1607,7 +1741,9 @@ function buildHud() {
   bossTickEnrage.style.display = 'none';
   bossBar.appendChild(bossTickEnrage);
   bossBox.appendChild(bossBar);
-  bossBox.appendChild(el('div', 'sr-boss-tag', 'BOUCLIER'));
+  const bossTag = el('div', 'sr-boss-tag', 'BOUCLIER');
+  if (UI_U7.actif) bossTag.prepend(iconeBouclierU7()); // § E6.U7 : icône de bouclier devant le mot (HUD7)
+  bossBox.appendChild(bossTag);
   hud.appendChild(bossBox);
 
   const bottom = el('div', 'sr-hud-bottom');
@@ -1684,6 +1820,7 @@ function buildHud() {
   //#endregion e5:AI-barre-vie
   hud.appendChild(bottom);
   hudX7(weaponBox, itemBox, frag); // § E5.X7 (A13 / F6) : libellés courts et bulles au survol
+  ascHud.build(hud, el, ctx); // § E6.C10 : jauge d'Ascension (sous la rangée d'armes ; cachée quand elle est éteinte)
 
   // Flèches de bord d'écran : la DERNIÈRE couche du HUD, donc peinte au-dessus des pastilles, de la barre du boss et
   // des bandes du bas. Une flèche dont la direction croise un de ces blocs doit rester visible : c'est elle qui
@@ -2013,13 +2150,14 @@ function buildFiche() {
     const c = el('div', 'sr-fiche-col');
     for (const k of liste) {
       // case de l'emplacement k : creuse et sans icône tant qu'aucune arme ne l'occupe (remplie par majFiche)
-      const cell = el('div', 'sr-fiche-arme sr-vide');
+      const cell = el('div', CLS_FICHE_ARME_VIDE);
       const ic = icon('sr-w0');
       ic.firstChild.removeAttribute('href');
       const lvl = el('span', 'sr-fiche-arme-niv sr-num', '');
-      cell.append(ic, lvl);
+      const sg = u6.signe(); // § E6.U6 (rareté A) : arme évoluée = le signe Noyau
+      cell.append(ic, lvl, sg.racine);
       c.appendChild(cell);
-      ficheArmes[k] = { cell, use: ic.firstChild, lvl };
+      ficheArmes[k] = { cell, use: ic.firstChild, lvl, sg };
     }
     return c;
   };
@@ -2061,19 +2199,24 @@ function buildFiche() {
   // § E2.F : les objets passifs de la partie — icône, nom, piles, valeur actuelle
   ficheObjetsBox = el('div', 'sr-fiche-objets');
   for (let k = 0; k < ITEM_RULES.slots; k++) {
-    const cell = el('div', 'sr-fiche-o sr-vide');
+    const cell = el('div', CLS_FICHE_O[1]);
     const ic = icon('sr-m-tesla');
     const txt = el('div', 'sr-fiche-o-txt');
     const name = el('span', 'sr-fiche-o-nom', '');
     const val = el('span', 'sr-fiche-o-val', '');
     txt.append(name, val);
     const n = el('span', 'sr-num sr-fiche-o-n', '');
-    cell.append(ic, txt, n);
+    const sg = u6.signe(); // § E6.U6 (rareté A) : objet né d'une fusion = le signe Root
+    cell.append(ic, txt, n, sg.racine);
     ficheObjetsBox.appendChild(cell);
-    ficheObjets.push({ cell, use: ic.firstChild, name, n, val });
+    ficheObjets.push({ cell, use: ic.firstChild, name, n, val, sg });
   }
   // § E3.I (img2) : plus de ligne du bas « VAGUE · ROBOTS · chrono · fragments » — le HUD la montre déjà
-  fiche.append(niv, corps, grille, ficheObjetsBox);
+  // Retour de Femz (29/11) : depuis C5, améliorations et objets sont UN seul système de passifs (6 emplacements × 5 niveaux),
+  // déjà listé dans « Objets » : l'ancienne grille « Améliorations » faisait doublon. Elle ne s'affiche plus quand C5 est actif.
+  fiche.append(niv, corps);
+  if (!PASSIFS_C5.actif) fiche.appendChild(grille);
+  fiche.appendChild(ficheObjetsBox);
   fiche.appendChild(legendeX7()); // § E5.X7 (A13) : repères du HUD (pause seulement : cachée au Noyau par ui.css)
   ficheCarac = buildCarac(); // § E4.E.2 : colonne CARACTÉRISTIQUES, posée à gauche de la fiche (ui.css)
   fiche.appendChild(ficheCarac.box);
@@ -2099,15 +2242,17 @@ function majFiche() {
     if (!a) continue;
     const w = k < weapons.slots.length ? weapons.slots[k] : -1;
     if (w >= 0) {
-      a.cell.className = evoDe(w) >= 0 ? 'sr-fiche-arme sr-evo' : 'sr-fiche-arme';
+      a.cell.className = evoDe(w) >= 0 ? CLS_FICHE_ARME_EVO : CLS_FICHE_ARME;
+      a.sg.poser(UI_U6.actif && evoDe(w) >= 0 ? UI_U6.rarete.evolution : -1); // § E6.U6
       a.use.setAttribute('href', hrefArme(w));
       a.cell.style.setProperty('--wc', SLOT_COLOR[w]);
       a.cell.title = titreArme(w);
-      setText(a.lvl, String(weapons.getWeaponLevel(w)));
+      setText(a.lvl, String(weapons.getNiveauEcrit(w))); // § E6.C6 : niveau écrit (1 à 8) ; la couleur suit les rangs
       // look glow (20/11) : filet et lueur de la case à la couleur du PALIER de niveau (HUD_PALIERS, comme le HUD)
-      a.cell.style.setProperty('--c', HUD_PALIERS[PAL_DE_NIV[Math.max(1, Math.min(weapons.getWeaponLevel(w), PAL_MAX_NIV))]].couleur);
+      a.cell.style.setProperty('--c', PAL_COUL[palArme(weapons.getWeaponLevel(w), weapons.getNiveauEcrit(w))]); // § E6.U7
     } else {
-      a.cell.className = 'sr-fiche-arme sr-vide';
+      a.cell.className = CLS_FICHE_ARME_VIDE;
+      a.sg.poser(-1); // § E6.U6
       a.use.removeAttribute('href');
       a.cell.style.removeProperty('--wc');
       a.cell.title = '';
@@ -2123,7 +2268,8 @@ function majFiche() {
   for (let k = 0; k < ficheObjets.length; k++) {
     const o = ficheObjets[k];
     const id = itemsMod ? itemsMod.slots[k] : -1;
-    o.cell.className = id >= 0 ? 'sr-fiche-o' : 'sr-fiche-o sr-vide';
+    o.cell.className = CLS_FICHE_O[id >= 0 ? 0 : 1];
+    o.sg.poser(UI_U6.actif && id >= ITEM_COUNT && id < PB_UI ? UI_U6.rarete.fusion : -1); // § E6.U6 : fusion = Root
     if (id < 0) {
       setText(o.name, '');
       setText(o.val, '');
@@ -2133,9 +2279,14 @@ function majFiche() {
     o.use.setAttribute('href', ITEM_HREF[id]);
     o.cell.style.setProperty('--ic', ITEM_COLOR[id]);
     setText(o.name, ITEM_TITLE[id]);
-    setText(o.n, '\u00d7' + itemsMod.slotStacks(k));
+    setText(o.n, PASSIFS_C5.actif ? PASSIFS_C5.textes.niv.replace('{n}', intStr(itemsMod.slotStacks(k))) : '\u00d7' + itemsMod.slotStacks(k)); // § E6.C5 : niveau
     // valeur actuelle ; ce qu'elle mesure est dans l'infobulle de la case
-    if (id < ITEM_COUNT) {
+    if (id >= PB_UI) {
+      // § E6.C5 : un bonus dans la rangée des passifs — son total actuel
+      const B = PROGRESSION.bonuses[id - PB_UI];
+      setText(o.val, texteBonusC5(B, itemsMod.slotStacks(k)));
+      o.cell.title = B.name + ' — ' + texteBonusC5(B, itemsMod.slotStacks(k)) + '. ' + (B.effet || '');
+    } else if (id < ITEM_COUNT) {
       setText(o.val, itemText(id, itemsMod.getStacks(id)));
       o.cell.title = ITEMS[id].name + ' — ' + ITEMS[id].what + ' : ' + itemText(id, itemsMod.getStacks(id)) + '. ' + ITEMS[id].desc;
     } else {
@@ -2193,12 +2344,18 @@ function buildLevelUp() {
   levelup.appendChild(head);
 
   cardsBox = el('div', 'sr-cards');
-  for (let i = 0; i < 3; i++) {
-    // La touche 1, 2 ou 3 fait le même choix (main.handleKeys) : le chiffre affiché est celui de la touche.
+  // § E6.C3 : une carte de plus pour la Chance (4e carte, masquée quand elle n'est pas tirée)
+  for (let i = 0; i < CARTES_C3.cartes + 1; i++) {
+    // La touche 1, 2, 3 ou 4 fait le même choix (main.handleKeys) : le chiffre affiché est celui de la touche.
     const card = pressable(el('button', 'sr-card sr-facet'), () => actions.chooseBonus(i));
     const top = el('div', 'sr-card-top');
     const ic = icon('sr-b-default');
-    top.append(ic, indice(el('span', 'sr-key', ''), 'choix' + (i + 1))); // § E4.D
+    // § E6.C3 : icône du partenaire d'évolution (recette découverte), entre l'icône et la touche ; masquée sinon
+    const evo = el('span', 'sr-card-evo');
+    const evoIc = icon('sr-b-default');
+    evo.appendChild(evoIc);
+    evo.style.display = 'none';
+    top.append(ic, evo, indice(el('span', 'sr-key', ''), 'choix' + (i + 1))); // § E4.D
     const name = el('div', 'sr-card-name');
     const desc = el('div', 'sr-card-desc');
     const stacks = el('div', 'sr-card-stacks');
@@ -2219,9 +2376,16 @@ function buildLevelUp() {
     rar.style.display = 'none';
     card.append(rar, top, tag, name, desc, stacks, fuse);
     cardsBox.appendChild(card);
-    bonusCards.push({ card, use: ic.firstChild, name, desc, stacks, pips: list, count, tag, fuse, rar, rarName, rarPips });
+    bonusCards.push({ card, use: ic.firstChild, name, desc, stacks, pips: list, count, tag, fuse, rar, rarName, rarPips, evo, evoUse: evoIc.firstChild });
   }
   levelup.appendChild(cardsBox);
+  //#region e6:U6
+  // § E6.U6 (cartes B) : pistes de circuit vers l'agent, puce de chaque module, boîte de détail du module visé
+  u6.cartesBuild({
+    box: levelup, cards: bonusCards, colorer, niveauMaxArme: ARMES_C4.niveauMax,
+    textes: { nouveau: CARTES_C3.textes.nouveau, niveau: CARTES_C3.textes.niveau, arme: CARTES_C3.textes.arme, passif: PASSIFS_C5.textes.passif },
+  });
+  //#endregion e6:U6
   // § E2.D : Relancer / Passer / Bannir, avec leurs compteurs (touches R, X, B — main.handleKeys)
   levelBar = choiceBar({ reroll: () => actions.rerollChoices(), skip: () => actions.skipChoice(), banish: () => actions.armBanish() });
   levelup.appendChild(levelBar.node);
@@ -2252,6 +2416,18 @@ export function choiceBar(handlers) {
   };
   return {
     node,
+    /**
+     * § E6.C3 : boutons des cartes de niveau selon les outils débloqués (masque : 1 relancer, 2 passer, 4 bannir) ;
+     * −1 = tous (mode d'avant C3, coffres). Aucun bouton : la barre est masquée. Passer rend de l'XP : libellé seul.
+     */
+    outilsC3(m) {
+      const tous = m < 0;
+      reroll.b.style.display = tous || m & 1 ? '' : 'none';
+      skip.b.style.display = tous || m & 2 ? '' : 'none';
+      banish.b.style.display = tous || m & 4 ? '' : 'none';
+      node.style.display = tous || m & 7 ? '' : 'none';
+      if (!tous) setText(skip.label, L.skip);
+    },
     /** § E5.L (C7) : ce que rend une passe, écrit sur le bouton (hors combat). */
     passe(n) {
       setText(skip.label, L.skipGain ? L.skipGain.replace('{n}', intStr(n)) : L.skip);
@@ -2270,7 +2446,7 @@ export function setBanishArmed(on) {
   banishArmed = !!on;
   if (levelBar === null) return;
   levelBar.fill(levelCounts[0], levelCounts[1], levelCounts[2], banishArmed);
-  setClass(screens[SCREEN.LEVELUP], banishArmed ? 'sr-screen sr-levelup sr-bannir' : 'sr-screen sr-levelup');
+  screens[SCREEN.LEVELUP].classList.toggle('sr-bannir', banishArmed); // § E6.U6 : garde sr-u6
 }
 
 function buildShop() {
@@ -2302,19 +2478,32 @@ function buildShop() {
   etiqG.appendChild(shopCompte);
   const cases = el('div', 'sr-shop-cases');
   colG.append(etiqG, cases);
+  u7ui.build(colG, { el, icon, pressable, setText, intStr, achat: x6Achat }); // § E6.U7 : passifs et réparation
+  // § E6.U7 : Décryptage « C » (choix de Femz du 01/12) — quatre offres, réparation +, autres offres ; l'écran d'avant reste
+  // dessous (UI_U7.decryptage.actif = false le rend)
+  u7ui.construireC(shop, { el, icon, pressable, setText, intStr, achat: x6Achat, fini: () => actions.finishShopping(), items: ctx.items });
+  u7ui.lierRarete(rareteNiveauArme);
   const colD = el('div', 'sr-shop-col sr-shop-col-d');
   colD.append(el('p', 'sr-shop-etiq', 'Améliorations'), grid);
+  //#region e6:U6
+  shopDetailU6 = el('div', 'u6-shop-detail'); // § E6.U6 : cadre du détail de l'arme choisie (son texte et ses lignes d'achat s'y posent, ui-u6.css)
+  colD.appendChild(shopDetailU6);
+  shopBox = shop;
+  //#endregion e6:U6
   corpsShop.append(colG, colD);
   for (let w = 0; w < WEAPON_COUNT; w++) {
     const card = el('div', 'sr-wcard sr-facet');
-    // case de l'arsenal : choisir l'arme (survol ou clic)
+    // case de l'arsenal : choisir l'arme AU CLIC seulement (Femz, 29/11 : le survol ne change plus l'arme montrée) ; son de clic
+    // et icône qui s'enfonce (ui-pile.css, fin de fichier)
     const tile = el('button', 'sr-shop-case');
     tile.type = 'button';
     tile.style.display = 'none';
     const tileN = el('span', 'sr-shop-case-n sr-num', '');
     tile.append(icon('sr-w' + w), tileN);
-    tile.addEventListener('pointerenter', () => shopChoisir(w));
-    tile.addEventListener('click', () => shopChoisir(w));
+    tile.addEventListener('click', () => {
+      audio.play(SFX.UI_CLICK);
+      shopChoisir(w);
+    });
     cases.appendChild(tile);
     const cardHead = el('div', 'sr-wcard-head');
     const name = el('div', 'sr-wname', WEAPONS[w].name);
@@ -2391,6 +2580,27 @@ function buildShop() {
     const longDesc = el('p', 'sr-wdetail-long', WEAPONS[w].detail || WEAPONS[w].desc);
     detailBox.append(longDesc, statBox);
     lignesBox.appendChild(ocRow);
+    //#region e6:C6
+    // § E6.C6 (G12) : 1re ligne = le niveau écrit suivant (offerId = w × 8 + 6), la même montée que la carte de niveau ;
+    // ses gains (une stat par ligne) dans la description sous l'arme (shopChoixTexte)
+    const nvRow = pressable(el('button', 'sr-stat sr-niveau-c6'), () => x6Achat(w * 8 + 6, nvPrice));
+    nvRow.addEventListener('pointerenter', () => shopVoirLigne(w, 6));
+    nvRow.dataset.offre = String(w * 8 + 6);
+    const nvValue = el('span', 'sr-stat-value');
+    const nvCur = el('span', 'sr-val-cur', '');
+    const nvNext = el('span', 'sr-val-next', '');
+    nvValue.append(nvCur, el('span', 'sr-val-arrow', '→'), nvNext);
+    const nvPrice = el('span', 'sr-stat-price');
+    const nvCost = el('span', 'sr-stat-cost sr-num', '');
+    const nvIcon = icon('sr-i-frag');
+    nvIcon.classList.add('sr-stat-cost');
+    const nvManque = el('span', 'sr-stat-manque', '');
+    nvPrice.append(nvIcon, nvCost, el('span', 'sr-stat-max', 'max'), nvManque);
+    nvRow.append(el('span', 'sr-stat-label', MARCHAND_C6.textes.ligne), nvValue, nvPrice, el('span', 'sr-sale-tag', SHOP.sale.label));
+    nvRow.style.display = 'none';
+    lignesBox.insertBefore(nvRow, ocRow);
+    const nv = { row: nvRow, cur: nvCur, nxt: nvNext, cost: nvCost, manque: nvManque, shown: false, lignes: '', de: 0, a: 0 };
+    //#endregion e6:C6
     // sous l'arme : l'amélioration visée — son nom, son effet chiffré, une phrase (MARCHAND_PHRASES)
     const choix = el('div', 'sr-wchoix');
     const choixTitre = el('p', 'sr-wchoix-titre', '');
@@ -2400,8 +2610,31 @@ function buildShop() {
     lignesBox.addEventListener('pointerleave', () => shopVoirLigne(-1, -1));
     card.append(cardHead, desc, choix, lignesBox, detailBox);
     card.addEventListener('pointerenter', () => shopSurvol(w));
+    //#region e6:U6
+    // § E6.U6 (Décryptage A) : la carte devient une LIGNE de l'étal — case de rareté, nom, « Niv. a → b », le 1er gain, le
+    // prix à droite. Cliquer la ligne choisit l'arme (comme sa case de l'arsenal : au clic seulement, son de clic) ; le
+    // détail de l'arme choisie (gains, lignes d'achat) se pose dans le cadre du bas (shopDetailU6, positions de ui-u6.css).
+    const u6Tu = u6.tuile('sr-w' + w, 'u6-ligne-tuile');
+    const u6Txt = el('div', 'u6-ligne-txt');
+    const u6Haut = el('div', 'u6-ligne-haut');
+    const u6Nom = el('span', 'u6-ligne-nom', WEAPONS[w].name);
+    const u6Niv = el('span', 'u6-ligne-niv', '');
+    const u6Tag = el('span', 'u6-ligne-tag', '');
+    u6Haut.append(u6Nom, u6Niv, u6Tag);
+    const u6Gain = el('div', 'u6-ligne-gain', '');
+    u6Txt.append(u6Haut, u6Gain);
+    const u6Prix = el('div', 'u6-ligne-prix');
+    const u6PrixN = el('span', 'sr-num', '');
+    u6Prix.append(icon('sr-i-frag'), u6PrixN);
+    card.prepend(u6Tu.racine, u6Txt, u6Prix);
+    card.addEventListener('click', (e) => {
+      if (!shopU6 || e.target.closest('.sr-wlignes, .sr-wchoix')) return; // un achat dans le détail n'est pas un choix
+      audio.play(SFX.UI_CLICK);
+      shopChoisir(w);
+    });
+    //#endregion e6:U6
     grid.appendChild(card);
-    shopCards.push({ card, state: -1, color: '', name, desc, buy, buyN, levelN, lockN, rows, oc, lignesBox, statBox, vues: -1, order: -1, tile, tileN, niv: -1, choixTitre, choixEffet, choixPhrase });
+    shopCards.push({ card, state: -1, color: '', name, desc, buy, buyN, levelN, lockN, rows, oc, nv, lignesBox, statBox, vues: -1, order: -1, tile, tileN, niv: -1, choixTitre, choixEffet, choixPhrase, choix, detailBox, u6Tu, u6Niv, u6Tag, u6Gain, u6Prix, u6PrixN });
   }
   // § E4.T.2 : un emplacement d'arme libre = une case vide de la grille (même aspect que les cases vides du HUD), APRÈS
   // les cartes dans le DOM et sans la classe sr-wcard (tests, focus et achats ne voient que les cartes)
@@ -2453,105 +2686,109 @@ function buildGameOver() {
   const row = el('div', 'sr-btn-row');
   row.append(
     // § E5.Q (Femz, 21/11 ; règle du 19/11) : plus de touche affichée sur les boutons — Entrée relance toujours
-    button('Rejouer', 'sr-btn sr-primary', click(() => actions.restart())),
-    button('Menu', 'sr-btn', click(() => actions.quitToTitle())),
+    // § E6.DESIGN : la lueur du « look glow v2 » (::after, plus grande que le bouton) est un halo déclaré
+    button('Rejouer', 'sr-btn sr-primary ' + DESIGN.deco.apres, click(() => actions.restart())),
+    button('Menu', 'sr-btn ' + DESIGN.deco.apres, click(() => actions.quitToTitle())),
   );
   row.classList.add('sr-over-boutons'); // § E5.Q : look glow v2 (ui-pile.css)
-  panel.append(overFlag, causeBox, cells, overBest, bilanBox, row);
+  panel.append(overFlag, buildVictoireC2(over), causeBox, cells, overBest, bilanBox, row); // § E6.C2 : lignes de la victoire
+  overLabel0 = cells.firstChild.lastChild; // § E6.C2 : libellé de la 1re case (« vague atteinte » / « vagues tenues »)
+  //#region e6:U6
+  // § E6.U6 (écran de fin A) : surtitre, image de l'agent, stats une par ligne, rangée des passifs ; le titre, la cause,
+  // le bilan des armes (devenu le tableau d'arsenal) et les Pixelz restent ceux d'avant, rangés en deux colonnes
+  const F = UI_U6.fin.textes;
+  finU6.kicker = el('p', 'u6-fin-kicker', '');
+  finU6.portrait = el('img', 'u6-fin-portrait');
+  finU6.portrait.alt = '';
+  finU6.portrait.draggable = false;
+  finU6.stats = el('div', 'u6-fin-stats');
+  for (let k = 0; k < F.stats.length; k++) {
+    const l = el('div', 'u6-fin-stat');
+    const v = el('span', 'u6-fin-stat-val sr-num', '');
+    l.append(el('span', 'u6-fin-stat-lab', F.stats[k]), v);
+    finU6.stats.appendChild(l);
+    finU6.vals.push(v);
+  }
+  finU6.passifs = el('div', 'u6-fin-passifs');
+  finU6.passifs.appendChild(el('p', 'u6-fin-etiq', F.passifs));
+  const rangee = el('div', 'u6-fin-rangee');
+  for (let k = 0; k < ITEM_RULES.slots; k++) {
+    const t = u6.tuile('sr-b-default', 'u6-fin-passif');
+    const n = el('span', 'u6-fin-passif-n sr-num', '');
+    t.racine.appendChild(n);
+    rangee.appendChild(t.racine);
+    finU6.tuiles.push({ t, n });
+  }
+  finU6.aucun = el('p', 'u6-fin-aucun', F.aucunPassif);
+  finU6.passifs.append(rangee, finU6.aucun);
+  finU6.arsenal = el('p', 'u6-fin-etiq u6-fin-arsenal', F.arsenal);
+  if (u6.ecran('fin')) {
+    // deux colonnes : à gauche l'agent et sa partie, à droite l'arsenal, les passifs, les Pixelz et les boutons (les cases
+    // d'avant restent dans le panneau, masquées, remplies comme avant)
+    finU6.construit = true;
+    const g = el('div', 'u6-fin-g');
+    const agent = el('div', 'u6-fin-agent');
+    agent.append(finU6.portrait, finU6.stats);
+    g.append(finU6.kicker, overTitre, agent, overFlag, overVict, causeBox, overBest);
+    bilanBox.insertBefore(finU6.passifs, bilanBox.lastChild); // entre le tableau des armes et les Pixelz
+    const bareme = el('div', 'u6-fin-bareme'); // les 4 lignes du barème des Pixelz, en colonne à droite
+    const lignesB = bilanBox.querySelectorAll('.sr-bilan-bareme');
+    lignesB[0].parentNode.insertBefore(bareme, lignesB[0]);
+    for (const l of lignesB) bareme.appendChild(l);
+    const d = el('div', 'u6-fin-d');
+    d.append(finU6.arsenal, bilanBox, row);
+    panel.append(g, d);
+  }
+  //#endregion e6:U6
   over.appendChild(panel);
   addScreen(SCREEN.GAMEOVER, over);
 }
 
-// ----- Écran Agents (tâche 5, maquette docs/maquettes-ecran-agents/grille-B2.png) : grille des agents, fiche (tâche 6) ---
-// Pleine page sur le fond peint (VITRINE.fonds.grille) : la scène derrière n'est pas rendue (main.js, F14). Une carte par
-// agent = image précalculée (VITRINE.cartes : l'agent dans son skin CHOISI, ou sa silhouette s'il est verrouillé) ; rôle,
-// nom, arme de départ, « N skins » à partir de 2 ; verrouillé : cadenas, condition et progression du succès qui le
-// débloque. Un seul élément jaune : le focus (carte visée, vignette de skin, ou « Retour » / « Jouer »). « Jouer · <agent> »
-// en blanc. Aucune touche affichée. Flèches, Entrée, Échap (= Retour) : main.js → agentsBouger / agentsConfirmer /
-// actions.agentRetour. La vue FICHE (tâche 6) est construite et remplie par src/ui-agents-fiche.js ; le focus, le pied et
-// les touches restent ici. Ouvert depuis le titre, le focus est sur « Jouer · <dernier agent> » (Entrée, Entrée relance).
+// ----- Écran Agents : UNE page (§ E6.U5, Femz 29/11 ; avant : grille de la tâche 5 puis fiche de la tâche 6) -----------
+// Les agents en cartes portrait à gauche (clic = l'agent montré change, sans changer de page), l'agent en 3D au centre, la
+// carte d'infos à droite (elle défile à l'intérieur), la rangée « Skins » en bas au centre, « Retour » et « Jouer ·
+// <agent> » au pied. La page est construite et remplie par src/ui-agents.js ; le focus, le pied et les touches restent
+// ici. Un seul élément jaune : le focus (carte, vignette de skin, carte d'infos, « Retour » ou « Jouer »). Aucune touche
+// affichée. Flèches, Entrée, Échap (= Retour) : main.js → agentsBouger / agentsConfirmer / actions.agentRetour. Ouvert
+// depuis le titre, le focus est sur « Jouer · <dernier agent> » (Entrée, Entrée relance la partie).
 
-const AE_RETOUR = AGENT_COUNT; // focus : 0 … AGENT_COUNT − 1 = une carte, puis « Retour », « Jouer », puis les vignettes
+const AE_RETOUR = AGENT_COUNT; // focus : 0 … AGENT_COUNT − 1 = une carte, puis « Retour », « Jouer », la carte d'infos, les vignettes
 const AE_JOUER = AGENT_COUNT + 1;
-const AE_SKIN = AGENT_COUNT + 2; // AE_SKIN + k : vignette du skin k de la fiche
-const AE = { vue: 'grille', origine: 'titre', focus: 0, vise: 0, verrouFiche: false }; // vise : la carte visée (agent de « Jouer » en grille)
+const AE_INFOS = AGENT_COUNT + 2;
+const AE_SKIN = AGENT_COUNT + 3; // AE_SKIN + k : vignette du skin k
+const AE_COL = AGENT_PAGE.colonnes;
+const AE = { origine: 'titre', focus: 0, verrouAgent: false };
 let aeData = null; // dernière vue de main.js (agentView)
-let aeFond = null; // couche 0 de la parallaxe : le fond peint
-let aeRangee = null; // couche 1 : la rangée des cartes
-const aeImgs = []; // couche 2 : les images des cartes
-const aeCartes = []; // { card, img, cadenas, role, nom, cond, prog, skins, arme, verrou }
-const aePrechargees = []; // images décodées au démarrage (gardées : le navigateur garde leur décodage)
-// pointeur à l'ouverture : [x, y] (input.curseurT), [2] = 1 dès qu'il a vraiment bougé (ou s'il n'a jamais bougé sur la page)
-const AE_POS = new Float64Array([-1, -1, 0]);
-// survol d'une carte : candidate (agent, -1 = aucune), horodatage du dernier mouvement dessus, minuterie en attente (0 = aucune)
-const AE_SURVOL = { carte: -1, t: 0, minuterie: 0 };
-let aeTete = null;
-let aeGrille = null;
-let aeFiche = null; // vue fiche (src/ui-agents-fiche.js)
 let aeRetour = null;
 let aeJouer = null;
 let aeJouerLabel = null;
+const aePrechargees = []; // images décodées au démarrage (gardées : le navigateur garde leur décodage)
+// pointeur à l'ouverture : [x, y] (input.curseurT), [2] = 1 dès qu'il a vraiment bougé (ou s'il n'a jamais bougé sur la page)
+const AE_POS = new Float64Array([-1, -1, 0]);
 
 function aeVerrou(a) {
   return !!ctx.meta && ctx.meta.agentVerrouille(a);
 }
 
-/** Agent de « Jouer » : la carte visée (grille) ou l'agent de la fiche. */
-function aeAgentJouer() {
-  return AE.vue === 'fiche' && aeData ? aeData.agent : AE.vise;
+/** Agent montré (celui de « Jouer »). */
+function aeAgent() {
+  return aeData ? aeData.agent : 0;
 }
 
 function buildAgents() {
   const T = AGENT_SCREEN.textes;
   const scr = el('div', 'sr-screen sr-agents-ecran');
-  aeFond = el('div', 'sr-ae-fond');
-  aeFond.style.backgroundImage = "url('" + VITRINE.fonds.grille + "')";
-  scr.appendChild(aeFond);
-  aeTete = el('div', 'sr-ae-tete');
-  aeTete.append(el('h2', null, AGENT_SCREEN.title), el('p', 'sr-lead', AGENT_SCREEN.lead));
-  scr.appendChild(aeTete);
-  aeGrille = el('div', 'sr-ae-grille');
-  aeRangee = el('div', 'sr-ae-cartes');
-  for (let a = 0; a < AGENT_COUNT; a++) {
-    const card = pressable(el('button', 'sr-ae-carte'), () => actions.agentFiche(a));
-    card.dataset.agent = String(a);
-    const boite = el('div', 'sr-ae-carte-img');
-    const img = el('img');
-    img.alt = '';
-    img.draggable = false;
-    img.decoding = 'async';
-    const cadenas = el('span', 'sr-ae-cadenas');
-    cadenas.appendChild(icon('sr-i-lock'));
-    boite.append(img, cadenas);
-    const bas = el('div', 'sr-ae-carte-bas');
-    const role = el('div', 'sr-ae-role', '');
-    const nom = el('div', 'sr-ae-nom', AGENTS[a].name);
-    const cond = el('div', 'sr-ae-cond', '');
-    const prog = el('div', 'sr-ae-prog', '');
-    const skins = el('div', 'sr-ae-skins', '');
-    const arme = el('div', 'sr-ae-arme');
-    arme.appendChild(icon('sr-w' + agentSignature(a)));
-    bas.append(role, nom, cond, prog, skins, arme);
-    card.append(boite, bas);
-    aeRangee.appendChild(card);
-    aeImgs.push(img);
-    aeCartes.push({ card, img, cadenas, role, nom, cond, prog, skins, arme, verrou: false });
-  }
-  aeGrille.appendChild(aeRangee);
-  scr.appendChild(aeGrille);
-  aeFiche = ficheUI.build({ el, icon, pressable, setText, hex, formatValue, meta: ctx.meta, hub, onVignette: aeVignette });
-  scr.appendChild(aeFiche);
+  agentsUI.build(scr, { el, icon, pressable, setText, hex, formatValue, meta: ctx.meta, hub, onCarte: aeCarte, onVignette: aeVignette });
   const pied = el('div', 'sr-ae-pied');
   aeRetour = button(T.retour, 'sr-btn sr-ae-retour', () => actions.agentRetour());
-  aeJouer = button(T.jouer, 'sr-btn sr-ae-jouer', () => actions.agentJouer(aeAgentJouer()));
+  aeJouer = button(T.jouer, 'sr-btn sr-ae-jouer', () => actions.agentJouer(aeAgent()));
   aeJouerLabel = aeJouer.querySelector('.sr-btn-label');
   pied.append(aeRetour, aeJouer);
-  ficheUI.construirePied(pied);
+  agentsUI.construirePied(pied);
   scr.appendChild(pied);
   scr.addEventListener('pointermove', aeSouris);
-  plxBind(scr);
   addScreen(SCREEN.AGENT, scr);
-  // images décodées dès le démarrage (fonds, cartes, vignettes de la fiche) : l'écran et la fiche s'ouvrent sans image longue
+  // images décodées dès le démarrage (cartes, vignettes, fond peint de repli) : la page s'ouvre sans image longue
   for (const src of aeSources()) {
     const im = new Image();
     im.decoding = 'async';
@@ -2561,84 +2798,50 @@ function buildAgents() {
   }
 }
 
-/** Fonds (grille, fiche), cartes et vignettes de tous les agents (skins, silhouettes). */
+/** Cartes et vignettes de tous les agents (skins, silhouettes) ; fond peint si le décor 3D des menus est coupé (§ E6.U1). */
 function aeSources() {
-  const out = [VITRINE.fonds.grille, VITRINE.fonds.agents];
+  const out = VITRINE.decor3d.actif ? [] : [VITRINE.fonds.agents];
   for (let a = 0; a < AGENT_COUNT; a++) {
     const k = AGENTS[a].key;
     for (const sk of skinsDe(k)) {
-      out.push(VITRINE.cartes(k, sk), VITRINE.vignettes(k, sk));
+      out.push(VITRINE.vignettes(k, sk)); // portraits des cases et vignettes des skins (§ E6.U5)
       if (sk !== 'base') out.push(VITRINE.vignettes(k, sk, { verrou: true })); // silhouette propre au skin
     }
-    out.push(VITRINE.cartes(k, 'base', { verrou: true }), VITRINE.vignettes(k, 'base', { verrou: true }));
+    out.push(VITRINE.vignettes(k, 'base', { verrou: true }));
   }
   return out;
 }
 
-/** Vue de main.js (agentView) : { vue, origine, agent, skinVise, best }. Hors combat. */
+/**
+ * Vue de main.js (agentView) : { origine, agent, skinVise, skinDemande, best }. Hors combat. fresh : écran ouvert (focus
+ * initial) ; sinon l'agent ou le skin a changé (le focus reste où il est).
+ */
 function fillAgents(data, fresh) {
-  const vueChange = AE.vue !== data.vue;
   aeData = data;
-  AE.vue = data.vue === 'fiche' ? 'fiche' : 'grille';
   AE.origine = data.origine;
-  const fiche1 = AE.vue === 'fiche';
-  if (fiche1) AE.verrouFiche = ficheUI.fill(data);
-  if (fresh || vueChange) {
-    AE.vise = data.agent >= 0 && data.agent < AGENT_COUNT ? data.agent : 0;
-    // fiche : la vignette du skin visé ; grille ouverte du titre : « Jouer · <dernier agent> » (Entrée, Entrée relance) ;
-    // sinon (Noyau, retour de la fiche) : la carte visée
-    AE.focus = fiche1 ? AE_SKIN + ficheUI.indiceVise() : fresh && data.origine === 'titre' ? AE_JOUER : AE.vise;
+  AE.verrouAgent = agentsUI.fill(data);
+  if (fresh) {
+    // titre : « Jouer · <dernier agent> » ; Noyau, récompense « skin » : sa vignette ; Noyau sinon : la carte de l'agent
+    AE.focus = data.origine === 'titre' ? AE_JOUER : data.skinDemande ? AE_SKIN + agentsUI.indiceVise() : data.agent;
     // le survol attend un vrai déplacement du pointeur depuis sa position à l'ouverture (aeSouris)
     // (curseur jamais bougé sur la page : pas d'événement de survol sans déplacement à craindre, le 1er compte)
     const connu = ctx.input && ctx.input.curseurT ? ctx.input.curseurT(AE_POS) : 0;
     AE_POS[2] = connu ? 0 : 1;
-    AE_SURVOL.carte = -1;
   }
-  const T = AGENT_SCREEN.textes;
-  const best = data.best ? data.best.wave : 0;
-  for (let a = 0; a < AGENT_COUNT; a++) {
-    const c = aeCartes[a];
-    const A = AGENTS[a];
-    const v = aeVerrou(a);
-    c.verrou = v;
-    const src = VITRINE.cartes(A.key, ctx.meta ? ctx.meta.skinChoisi(A.key) : 'base', { verrou: v });
-    if (c.img.getAttribute('src') !== src) c.img.src = src;
-    c.card.classList.toggle('sr-verrou', v);
-    c.card.setAttribute('aria-disabled', v ? 'true' : 'false');
-    setText(c.role, v ? T.verrou : A.role);
-    c.nom.style.display = v ? 'none' : '';
-    c.arme.style.display = v ? 'none' : '';
-    c.cadenas.style.display = v ? '' : 'none';
-    const cond = v ? hub.agentCondition(a, best, true) : null;
-    setText(c.cond, cond ? cond.texte : '');
-    setText(c.prog, cond ? cond.prog : '');
-    c.cond.style.display = v ? '' : 'none';
-    c.prog.style.display = v ? '' : 'none';
-    const n = skinsDe(A.key).length;
-    setText(c.skins, !v && n >= 2 ? n + ' ' + T.skins : '');
-  }
-  aeTete.style.display = fiche1 ? 'none' : '';
-  aeGrille.style.display = fiche1 ? 'none' : '';
-  ficheUI.montrer(fiche1);
-  // agent verrouillé (fiche) : sa condition remplace « Jouer » — le focus n'y reste pas
-  aeJouer.style.display = fiche1 && AE.verrouFiche ? 'none' : '';
-  if (fiche1 && AE.verrouFiche && AE.focus === AE_JOUER) AE.focus = AE_RETOUR;
+  if (AE.focus >= AE_SKIN && AE.focus - AE_SKIN >= agentsUI.nbSkins()) AE.focus = AE_SKIN + agentsUI.indiceVise(); // autre agent, moins de skins
+  // agent verrouillé : sa condition remplace « Jouer » — le focus n'y reste pas
+  aeJouer.style.display = AE.verrouAgent ? 'none' : '';
+  if (AE.verrouAgent && AE.focus === AE_JOUER) AE.focus = AE_RETOUR;
   aePeindre();
-  if (fresh || vueChange) plxReset(aeFond, aeRangee, aeImgs, AGENT_SCREEN.parallax);
 }
 
-/** Focus (une seule chose en jaune), carte visée, « Jouer · <agent> » (refusé tant que l'agent est verrouillé). */
+/** Focus (une seule chose en jaune) et « Jouer · <agent> » (refusé tant que l'agent est verrouillé). */
 function aePeindre() {
-  const grille = AE.vue === 'grille';
-  for (let a = 0; a < AGENT_COUNT; a++) {
-    const card = aeCartes[a].card;
-    card.classList.toggle('sr-focus', grille && AE.focus === a);
-    card.classList.toggle('sr-vise', grille && AE.focus >= AGENT_COUNT && AE.vise === a);
-  }
-  ficheUI.peindreFocus(!grille && AE.focus >= AE_SKIN ? AE.focus - AE_SKIN : -1);
-  aeRetour.classList.toggle('sr-focus', AE.focus === AE_RETOUR);
-  aeJouer.classList.toggle('sr-focus', AE.focus === AE_JOUER);
-  const j = aeAgentJouer();
+  const f = AE.focus;
+  agentsUI.peindreFocus(f < AGENT_COUNT ? f : -1, f >= AE_SKIN ? f - AE_SKIN : -1, f === AE_INFOS);
+  aeRetour.classList.toggle('sr-focus', f === AE_RETOUR);
+  aeJouer.classList.toggle('sr-focus', f === AE_JOUER);
+  const j = aeAgent();
   setText(aeJouerLabel, AGENT_SCREEN.textes.jouer + ' · ' + AGENTS[j].name);
   const v = aeVerrou(j);
   aeJouer.classList.toggle('sr-refuse', v);
@@ -2646,10 +2849,9 @@ function aePeindre() {
 }
 
 /**
- * Survol (pointermove sur l'écran) : la carte survolée devient la carte visée, une vignette de skin, « Retour » ou « Jouer »
- * survolés prennent le focus. Seulement après un VRAI déplacement du pointeur depuis l'ouverture : le curseur resté
- * immobile sur une carte (celui du clic sur « Jouer » du titre) ne vole pas le focus du dernier agent joué (le navigateur
- * envoie des événements de survol quand l'écran apparaît sous lui). Hors combat.
+ * Survol (pointermove sur l'écran) : la carte, la vignette, « Retour » ou « Jouer » survolés prennent le focus (rien
+ * d'autre : seul le CLIC change l'agent ou le skin). Seulement après un VRAI déplacement du pointeur depuis l'ouverture :
+ * le curseur resté immobile sur une carte (celui du clic sur « Jouer » du titre) ne vole pas le focus de « Jouer ».
  */
 function aeSouris(e) {
   if (screen !== SCREEN.AGENT) return;
@@ -2660,127 +2862,144 @@ function aeSouris(e) {
   const t = e.target;
   if (!t || typeof t.closest !== 'function') return;
   const c = t.closest('.sr-ae-carte');
-  if (c) {
-    // une carte traversée par un pointeur en mouvement ne change rien : elle n'est visée qu'après un arrêt (aeSurvolFin)
-    AE_SURVOL.carte = Number(c.dataset.agent);
-    AE_SURVOL.t = performance.now();
-    if (!AE_SURVOL.minuterie) AE_SURVOL.minuterie = setTimeout(aeSurvolFin, AGENT_SCREEN.survolMs);
-    return;
-  }
-  AE_SURVOL.carte = -1;
-  if (t.closest('.sr-ae-retour')) aeFocus(AE_RETOUR);
+  if (c) aeFocus(Number(c.dataset.agent));
+  else if (t.closest('.sr-ae-retour')) aeFocus(AE_RETOUR);
   else if (t.closest('.sr-ae-jouer')) aeFocus(AE_JOUER);
   else {
     const v = t.closest('.sr-ae-vignette');
-    if (v && AE.vue === 'fiche') aeFocus(AE_SKIN + Number(v.dataset.k));
+    if (v) aeFocus(AE_SKIN + Number(v.dataset.k));
   }
 }
 
-/** Fin de la minuterie de survol : vise la carte candidate si le pointeur y est resté immobile assez longtemps, sinon attend le reste. */
-function aeSurvolFin() {
-  AE_SURVOL.minuterie = 0;
-  if (AE_SURVOL.carte < 0 || screen !== SCREEN.AGENT) return;
-  const reste = AGENT_SCREEN.survolMs - (performance.now() - AE_SURVOL.t);
-  if (reste > 1) AE_SURVOL.minuterie = setTimeout(aeSurvolFin, reste);
-  else aeViser(AE_SURVOL.carte);
-}
-
-/** Survol d'une carte : elle devient la carte visée (grille seulement). */
-function aeViser(a) {
-  if (screen !== SCREEN.AGENT || AE.vue !== 'grille' || (AE.focus === a && AE.vise === a)) return;
-  AE.focus = a;
-  AE.vise = a;
-  aePeindre();
-}
-
-/** Survol de « Retour », « Jouer » ou d'une vignette. */
 function aeFocus(f) {
   if (screen !== SCREEN.AGENT || AE.focus === f) return;
   AE.focus = f;
   aePeindre();
 }
 
-/** Clic sur la vignette k de la fiche : elle prend le focus, son skin est choisi (débloqué) ou seulement visé. */
+/** Clic sur la carte de l'agent a : elle prend le focus, l'agent est montré (verrouillé compris : on le regarde). */
+function aeCarte(a) {
+  if (screen !== SCREEN.AGENT) return false;
+  AE.focus = a;
+  const r = actions.agentFiche(a);
+  aePeindre();
+  return r;
+}
+
+/** Clic sur la vignette k : elle prend le focus, son skin est choisi (débloqué) ou seulement visé (verrouillé). */
 function aeVignette(k) {
-  if (screen !== SCREEN.AGENT || AE.vue !== 'fiche' || !aeData) return false;
+  if (screen !== SCREEN.AGENT || !aeData) return false;
   AE.focus = AE_SKIN + k;
   aePeindre();
-  return actions.agentSkin(aeData.agent, ficheUI.cle(k));
+  return actions.agentSkin(aeData.agent, agentsUI.cle(k));
 }
 
 /**
- * Flèches (main.js, STATE.AGENT) : dx −1 / 1, dy −1 (haut) / 1 (bas). Grille : ← / → d'une carte à l'autre, ↓ vers
- * « Jouer », ↑ du pied vers la carte visée. Fiche : ← / → d'une vignette à l'autre, ↓ vers « Jouer » (« Retour » si
- * l'agent est verrouillé), ↑ du pied vers la vignette du skin visé. Au pied, ← / → entre « Retour » et « Jouer ».
- * Rend le focus.
+ * Flèches (main.js, STATE.AGENT) : dx −1 / 1, dy −1 (haut) / 1 (bas). Cartes (grille de AGENT_PAGE.colonnes) : les
+ * flèches vont de carte en carte ET montrent l'agent atteint ; → depuis le bord droit : les skins ; ↓ sous la dernière
+ * rangée : « Retour ». Skins : ← / → de vignette en vignette (sans choisir : Entrée choisit) ; ← au bord : la carte de
+ * l'agent ; → au bord : la carte d'infos ; ↓ : « Jouer » (« Retour » si l'agent est verrouillé) ; ↑ : la carte de l'agent.
+ * Carte d'infos : ↑ / ↓ la font défiler ; ← : la dernière vignette. Pied : ← / → entre « Retour » et « Jouer » ; ↑ de « Retour » : la
+ * carte de l'agent ; ↑ de « Jouer » : les skins. Rend le focus.
  */
 export function agentsBouger(dx, dy) {
-  AE_SURVOL.carte = -1; // le clavier reprend la main : un arrêt de souris en attente ne déplace plus la visée
-  if (screen !== SCREEN.AGENT) return -1;
+  if (screen !== SCREEN.AGENT) return AE.focus;
   const f = AE.focus;
-  const fiche1 = AE.vue === 'fiche';
-  const jouerOk = !(fiche1 && AE.verrouFiche);
+  const jouerOk = !AE.verrouAgent;
+  const carte = aeAgent();
+  const skin = AE_SKIN + agentsUI.indiceVise();
   let n = f;
   if (f < AGENT_COUNT) {
-    if (dx !== 0) n = Math.max(0, Math.min(AGENT_COUNT - 1, f + dx));
-    else if (dy > 0) n = AE_JOUER;
+    const col = f % AE_COL;
+    const rangee = Math.floor(f / AE_COL);
+    if (dx < 0) n = col > 0 ? f - 1 : f;
+    else if (dx > 0) n = col < AE_COL - 1 && f + 1 < AGENT_COUNT ? f + 1 : skin;
+    else if (dy < 0) n = f >= AE_COL ? f - AE_COL : f;
+    else if (dy > 0) n = f + AE_COL < AGENT_COUNT ? f + AE_COL : rangee < Math.floor((AGENT_COUNT - 1) / AE_COL) ? AGENT_COUNT - 1 : AE_RETOUR;
   } else if (f >= AE_SKIN) {
-    if (dx !== 0) n = AE_SKIN + Math.max(0, Math.min(ficheUI.nbSkins() - 1, f - AE_SKIN + dx));
+    const k = f - AE_SKIN;
+    if (dx < 0) n = k > 0 ? f - 1 : carte;
+    else if (dx > 0) n = k < agentsUI.nbSkins() - 1 ? f + 1 : AE_INFOS;
     else if (dy > 0) n = jouerOk ? AE_JOUER : AE_RETOUR;
-  } else if (dx < 0 && f === AE_JOUER) n = AE_RETOUR;
-  else if (dx > 0 && f === AE_RETOUR && jouerOk) n = AE_JOUER;
-  else if (dy < 0) n = fiche1 ? AE_SKIN + ficheUI.indiceVise() : AE.vise;
-  if (n !== f) {
-    AE.focus = n;
-    if (n < AGENT_COUNT) AE.vise = n;
-    audio.play(SFX.UI_CLICK);
-    aePeindre();
-  }
+    else if (dy < 0) n = carte;
+  } else if (f === AE_INFOS) {
+    if (dy !== 0) {
+      agentsUI.defiler(dy);
+      return f;
+    }
+    if (dx < 0) n = AE_SKIN + agentsUI.nbSkins() - 1; // la vignette voisine (la dernière de la rangée)
+  } else if (f === AE_RETOUR) {
+    if (dx > 0) n = jouerOk ? AE_JOUER : skin;
+    else if (dy < 0) n = carte;
+  } else if (dx < 0) n = AE_RETOUR;
+  else if (dy < 0) n = skin;
+  if (n === f) return f;
+  AE.focus = n;
+  // une flèche qui arrive sur une AUTRE carte montre cet agent (main.js joue le clic) ; sinon le clic du focus
+  if (n < AGENT_COUNT && n !== carte) actions.agentFiche(n);
+  else audio.play(SFX.UI_CLICK);
+  aePeindre();
   return AE.focus;
 }
 
-/** Entrée : carte → sa fiche ; vignette → son skin ; « Retour » ; « Jouer » avec l'agent visé. Rend la valeur de l'action. */
+/**
+ * Entrée : carte → l'agent est montré, puis le focus passe à « Jouer » ; vignette → son skin ; carte d'infos → « Jouer » ;
+ * « Retour » ; « Jouer » avec l'agent montré. Rend la valeur de l'action.
+ */
 export function agentsConfirmer() {
-  AE_SURVOL.carte = -1;
   if (screen !== SCREEN.AGENT) return false;
-  if (AE.focus < AGENT_COUNT) return actions.agentFiche(AE.focus);
-  if (AE.focus >= AE_SKIN) return aeData ? actions.agentSkin(aeData.agent, ficheUI.cle(AE.focus - AE_SKIN)) : false;
-  if (AE.focus === AE_RETOUR) return actions.agentRetour();
-  return actions.agentJouer(aeAgentJouer());
+  const f = AE.focus;
+  if (f < AGENT_COUNT) {
+    const r = f !== aeAgent() ? actions.agentFiche(f) : true;
+    if (r && !AE.verrouAgent) AE.focus = AE_JOUER;
+    aePeindre();
+    return r;
+  }
+  if (f >= AE_SKIN) return aeData ? actions.agentSkin(aeData.agent, agentsUI.cle(f - AE_SKIN)) : false;
+  if (f === AE_INFOS) {
+    AE.focus = AE.verrouAgent ? AE_RETOUR : AE_JOUER;
+    audio.play(SFX.UI_CLICK);
+    aePeindre();
+    return true;
+  }
+  if (f === AE_RETOUR) return actions.agentRetour();
+  return actions.agentJouer(aeAgent());
 }
 
-/** La toile plein écran de la vitrine de la fiche (main.js → pauseAgent.openVitrine). */
+/** La toile plein écran de la vitrine (main.js → pauseAgent.openVitrine). */
 export function agentsToile() {
-  return ficheUI.getToile();
+  return agentsUI.getToile();
 }
 
 /** src/pause-agent.js : la vitrine attend le modèle de l'agent (vrai : « Chargement ») ou le montre (faux). */
 export function setVitrineAttente(on) {
-  ficheUI.setAttente(on);
+  agentsUI.setAttente(on);
 }
 
-/** Tests : { vue, origine, agent, skinVise, focus ('carte' | 'skin' | 'retour' | 'jouer'), cards, jouer, fiche }. */
+/** Tests : { vue, origine, agent, skinVise, focus ('carte' | 'skin' | 'infos' | 'retour' | 'jouer'), cards, jouer, fiche }. */
 function agentsInspect() {
+  const f = AE.focus;
   return {
-    vue: AE.vue,
+    vue: 'page', // § E6.U5 : une seule page (plus de 'grille' ni de 'fiche')
     origine: AE.origine,
-    agent: aeAgentJouer(),
+    agent: aeAgent(),
     skinVise: aeData ? aeData.skinVise : null,
-    focus: AE.focus < AGENT_COUNT ? 'carte' : AE.focus >= AE_SKIN ? 'skin' : AE.focus === AE_RETOUR ? 'retour' : 'jouer',
-    cards: aeCartes.length,
+    focus: f < AGENT_COUNT ? 'carte' : f >= AE_SKIN ? 'skin' : f === AE_INFOS ? 'infos' : f === AE_RETOUR ? 'retour' : 'jouer',
+    focusIndex: f < AGENT_COUNT ? f : f >= AE_SKIN ? f - AE_SKIN : -1,
+    cards: AGENT_COUNT,
     jouer: aeJouerLabel ? aeJouerLabel.textContent : '',
-    fiche: AE.vue === 'fiche' ? ficheUI.inspect() : null,
+    fiche: agentsUI.inspect(),
   };
 }
 
-// ----- Parallaxe commune (§ E2.D, rendue commune au § E4.B.2) : écran des agents et hub -------------------------------
+// ----- Parallaxe commune (§ E2.D, rendue commune au § E4.B.2) : hub (l'écran Agents n'en a plus depuis § E6.U5) -------
 // Un seul écran à la fois suit le pointeur. Trois couches : 0 et 1 glissent dans l'écran ; la couche 2 est DANS la
 // couche 1 (portraits dans les cartes, contenu de l'onglet dans le panneau) : son décalage propre est relatif.
 
 let plxL0 = null;
 let plxL1 = null;
 let plxL2 = []; // nœuds de la couche 2
-let plxCfg = AGENT_SCREEN.parallax;
+let plxCfg = HUB.parallax;
 
 function plxPointer(e) {
   const w = window.innerWidth;
@@ -2953,7 +3172,47 @@ function fillTitle(data) {
   }
 }
 
+/**
+ * § E6.C3 — une carte de niveau de la refonte (G2) : sans rareté. Étiquette = la sorte (ARME, OBJET, BONUS) ; en bas,
+ * « Nouveau ! » ou « Niveau a → b » (crans en plus pour un bonus) ; icône du partenaire d'évolution si la recette est
+ * découverte. Couleur : l'arme garde sa couleur ; objet et bonus, le vert des améliorations (aucune rareté).
+ */
+function fillCarteC3(c, d) {
+  const T = CARTES_C3.textes;
+  const isW = d.kind === 'weapon';
+  const isItem = d.kind === 'item';
+  // sr-card-item (couleur --rc) pour l'arme seulement : un objet sans --rc prenait le gris par défaut des cartes d'objet
+  setClass(c.card, (isW ? 'sr-card sr-facet sr-card-item sr-card-c3' : 'sr-card sr-facet sr-card-c3') + (d.nouveau ? ' sr-card-neuf' : ''));
+  setText(c.tag, isW ? T.arme : PASSIFS_C5.actif ? PASSIFS_C5.textes.passif : isItem ? T.objet : T.bonus); // § E6.C5 : un passif
+  c.tag.style.display = '';
+  c.rar.style.display = 'none'; // cartes sans rareté (G2)
+  const mate = isItem && d.fuseMate === true;
+  c.fuse.style.display = mate ? '' : 'none';
+  if (mate) setText(c.fuse.lastChild, d.fuseHint ? d.fuseHint : FUSION_SCREEN.hint);
+  // l'arme garde sa couleur ; objet et bonus (deux « passifs » jusqu'à C5) : le vert des améliorations — jamais la
+  // couleur d'une rareté (G2 : les cartes n'en ont plus ; la couleur du rang d'un objet se lirait comme une rareté)
+  if (isW) c.card.style.setProperty('--rc', hex(PALETTE.weapon[d.id] || 0x5cf07a));
+  else c.card.style.removeProperty('--rc');
+  c.use.setAttribute('href', d.kind === 'bonus' ? (BONUS_ICONS[d.key] === 1 ? '#sr-b-' + d.key : '#sr-b-default') : '#' + d.icon);
+  if (d.evoIcon) {
+    c.evo.style.display = '';
+    c.evoUse.setAttribute('href', '#' + d.evoIcon);
+    c.evo.setAttribute('data-bulle', T.evo.replace('{p}', d.evoNom));
+  }
+  setText(c.name, d.name);
+  colorer(c.desc, d.desc);
+  c.stacks.style.display = '';
+  const max = !PASSIFS_C5.actif && d.kind === 'bonus' && d.maxStacks > 0 ? d.maxStacks : 0; // § E6.C5 : un passif s'affiche comme une arme (pas de crans)
+  for (let k = 0; k < c.pips.length; k++) {
+    c.pips[k].style.display = k < max ? '' : 'none';
+    if (k < max) setClass(c.pips[k], k < d.niveau ? 'sr-pip sr-on' : k === d.niveau ? 'sr-pip sr-next' : 'sr-pip');
+  }
+  setText(c.count, d.nouveau ? T.nouveau : T.niveau.replace('{a}', intStr(d.niveau)).replace('{b}', intStr(d.niveauApres)));
+}
+
 function fillLevelUp(data, fresh) {
+  const cartesU6 = !!data.c3 && u6.ecran('cartes'); // § E6.U6 (cartes B)
+  screens[SCREEN.LEVELUP].classList.toggle('sr-u6', cartesU6);
   setText(levelTitle, 'Niveau ' + data.level);
   setText(levelPending, data.pending > 1 ? 'Encore ' + data.pending + ' choix ensuite.' : data.pending === 1 ? 'Encore un choix ensuite.' : '');
   for (let i = 0; i < bonusCards.length; i++) {
@@ -2961,6 +3220,11 @@ function fillLevelUp(data, fresh) {
     const d = data.choices[i];
     c.card.style.display = d ? '' : 'none';
     if (!d) continue;
+    c.evo.style.display = 'none';
+    if (data.c3 && d.id >= 0) {
+      fillCarteC3(c, d); // § E6.C3
+      continue;
+    }
     // § E2.F : une carte d'objet se distingue d'un bonus — cadre et étiquette à la couleur de sa rareté, icône de
     // l'objet, piles possédées → piles après le choix (pas de crans : un objet s'empile sans limite)
     const isItem = d.kind === 'item';
@@ -3003,8 +3267,21 @@ function fillLevelUp(data, fresh) {
   levelCounts[0] = data.rerolls | 0;
   levelCounts[1] = data.skips | 0;
   levelCounts[2] = data.banishes | 0;
-  levelBar.passe(fragmentsPasse(run.wave)); // § E5.L (C7) : « Passer : +60 fragments »
+  if (data.c3) levelBar.outilsC3(data.outils | 0); // § E6.C3 : seuls les outils débloqués (C12) ; aucun = pas de barre
+  else {
+    levelBar.outilsC3(-1);
+    levelBar.passe(fragmentsPasse(run.wave)); // § E5.L (C7) : « Passer : +60 fragments »
+  }
   levelBar.fill(levelCounts[0], levelCounts[1], levelCounts[2], banishArmed);
+  //#region e6:U6
+  if (cartesU6) {
+    for (let i = 0; i < bonusCards.length; i++) {
+      const d = data.choices[i];
+      U6_COULEURS[i] = d && d.kind === 'weapon' ? hex(PALETTE.weapon[d.id] || 0x5cf07a) : U6_VERT;
+    }
+    u6.cartesFill(data, U6_COULEURS);
+  }
+  //#endregion e6:U6
   // Choix suivant d'une série : les cartes rejouent leur entrée, pour qu'on voie que le tirage a changé.
   if (!fresh) {
     flipSwap = !flipSwap;
@@ -3014,6 +3291,10 @@ function fillLevelUp(data, fresh) {
   }
 }
 
+//#region e6:U6
+const U6_COULEURS = ['', '', '', '', '', ''];
+const U6_VERT = UI_U6.cartes.vertPassif; // le vert des améliorations (passifs), comme les cartes de C3
+//#endregion e6:U6
 const WCARD_CLASS = ['sr-wcard sr-facet sr-locked', 'sr-wcard sr-facet sr-buyable', 'sr-wcard sr-facet sr-owned'];
 
 // ----- § E4.S.8 : marchand v2 — lignes visibles, focus clavier / entrée du jeu (main.js : flèches → shopMove, Entrée →
@@ -3042,6 +3323,32 @@ function shopLignes(u) {
   return out;
 }
 
+//#region e6:U6
+let shopU6 = false; // § E6.U6 : le Décryptage A est affiché (UI_U6.ecrans.decryptage)
+let shopBox = null;
+let shopDetailU6 = null;
+/** § E6.U6 : la ligne de l'étal d'une arme possédée (niveau suivant, 1er gain, prix). Hors combat. */
+function shopLigneU6(u, v) {
+  const mt = v.montee;
+  const ok = !!(mt && mt.available);
+  const T = UI_U6.decryptage.textes;
+  const niv = v.niveau > 0 ? v.niveau : v.level;
+  setText(u.u6Niv, ok ? T.niveau.replace('{a}', intStr(mt.from)).replace('{b}', intStr(mt.to)) : libellePlafondU7(niv, run.wave > 0 ? run.wave : 1, T.max)); // § E6.U7 : « MAX » seulement au niveau 8
+  const dernier = ok && mt.to >= ARMES_C4.niveauMax;
+  setText(u.u6Tag, dernier ? T.dernier : '');
+  u.u6Tag.style.display = dernier ? '' : 'none';
+  u.u6Tu.poser(u6.rareteArme(v.evolved === true, ok ? mt.to : niv, ARMES_C4.niveauMax));
+  let g = ok && mt.lignes ? mt.lignes : '';
+  if (g.charAt(0) === '\n') g = g.slice(1);
+  const nl = g.indexOf('\n');
+  colorer(u.u6Gain, nl >= 0 ? g.slice(0, nl) : g);
+  setText(u.u6PrixN, ok ? intStr(mt.cost) : '');
+  u.u6Prix.style.visibility = ok ? '' : 'hidden';
+  u.u6Prix.classList.toggle('u6-pauvre', ok && !mt.affordable);
+  u.card.classList.toggle('u6-max', !ok);
+}
+//#endregion e6:U6
+
 /** « A3 » : indice (dans shopVisibles) de l'arme montrée dans la grande carte — le focus clavier, sinon le choix souris. */
 function shopIndiceMontre(n) {
   if (n === 0) return -1;
@@ -3062,7 +3369,7 @@ function shopMontrer(cs) {
   const w = shopCards.indexOf(u);
   // ligne visée : survol souris de cette carte, sinon focus clavier, sinon la première ligne
   let row = null;
-  if (shopLigneVue.w === w) row = shopLigneVue.s === 7 ? u.oc.row : u.rows[shopLigneVue.s] ? u.rows[shopLigneVue.s].row : null;
+  if (shopLigneVue.w === w) row = shopLigneVue.s === 7 ? u.oc.row : shopLigneVue.s === 6 ? u.nv.row : u.rows[shopLigneVue.s] ? u.rows[shopLigneVue.s].row : null; // § E6.C6 : 6 = niveau
   if (!row && shopFocus.carte === k) row = shopLignes(u)[shopFocus.ligne] || null;
   if (!row) row = shopLignes(u)[0] || null;
   shopChoixTexte(u, w, row);
@@ -3073,6 +3380,14 @@ function shopChoixTexte(u, w, row) {
     setText(u.choixTitre, '');
     setText(u.choixEffet, '');
     setText(u.choixPhrase, '');
+    return;
+  }
+  if (row === u.nv.row) {
+    // § E6.C6 (G12) : « Niveau 3 → 4 », puis les gains de la carte, une stat par ligne
+    const T = MARCHAND_C6.textes;
+    setText(u.choixTitre, T.titre.replace('{a}', intStr(u.nv.de)).replace('{b}', intStr(u.nv.a)));
+    colorer(u.choixEffet, u.nv.lignes.charAt(0) === '\n' ? u.nv.lignes.slice(1) : u.nv.lignes);
+    setText(u.choixPhrase, T.phrase.replace('{a}', WEAPONS[w].name));
     return;
   }
   const oc = row === u.oc.row;
@@ -3143,6 +3458,7 @@ function shopSurvol(w) {
 
 /** § E4.S.8 : flèches (entrée du jeu, ACTION de input.js) : dx ±1 = carte voisine, dy ±1 = ligne voisine (+1 = bas). */
 export function shopMove(dx, dy) {
+  if (u7ui.cActif()) return u7ui.cMove(dx, dy); // § E6.U7 : Décryptage C
   const cs = shopVisibles();
   if (cs.length === 0) return;
   if (shopFocus.carte < 0) {
@@ -3171,6 +3487,7 @@ export function shopMove(dx, dy) {
 
 /** § E4.S.8 : Entrée. Renvoie true si le focus a consommé la touche (achat ou « J'ai fini » au focus). */
 export function shopConfirm() {
+  if (u7ui.cActif()) return u7ui.cConfirm(); // § E6.U7 : Décryptage C
   if (shopFocus.carte < 0) return false;
   if (shopFocus.carte === SHOP_FINI) return false; // main.js finit les achats
   const cs = shopVisibles();
@@ -3183,6 +3500,7 @@ export function shopConfirm() {
 
 /** Échap dans le marchand : retire d'abord le focus clavier (renvoie true), sinon main.js ouvre la pause. */
 export function shopBack() {
+  if (u7ui.cActif()) return u7ui.cBack(); // § E6.U7 : Décryptage C
   if (shopFocus.carte < 0) return false;
   shopFocus.carte = -1;
   shopPeindre();
@@ -3216,6 +3534,7 @@ function shopRanger(u, v) {
   if (u.oc.shown) vues = 0; // niveau 21 : la surcharge seule dans la carte
   if (u.vues === vues) return;
   u.vues = vues;
+  if (MARCHAND_C6.actif && !MARCHAND_C6.statsIsolees) vues = 0; // § E6.C6 : sans stats isolées, le niveau seul
   for (let s = 0; s < STAT_COUNT; s++) {
     const r = u.rows[s].row;
     r.dataset.offre = String(u.rows[s].offre);
@@ -3242,6 +3561,10 @@ function x6Achat(offre, prix) {
 }
 
 function fillShop(data, fresh) {
+  //#region e6:U6
+  shopU6 = u6.ecran('decryptage') && MARCHAND_C6.actif;
+  shopBox.classList.toggle('sr-u6', shopU6);
+  //#endregion e6:U6
   if (fresh) {
     shopFocus.carte = -1;
     shopFocus.ligne = 0;
@@ -3250,6 +3573,10 @@ function fillShop(data, fresh) {
   }
   if (shopBalanceBox) shopBalanceBox.dataset.bulle = intStr(Math.floor(data.fragments)) + ' fragments';
   if (shopSoinX7) setText(shopSoinX7, data.soin > 0 ? DECRYPTAGE_X7.soin.replace('{n}', intStr(data.soin)) : DECRYPTAGE_X7.soinPlein); // § E5.X7 (H6)
+  if (shopSoinX7) shopSoinX7.style.display = UI_U7.actif && !(data.soin > 0) ? 'none' : ''; // § E6.U7 : plus de soin gratuit, la réparation est dans l'étal
+  u7ui.fill(data.u7); // § E6.U7
+  u7ui.remplirC(data); // § E6.U7 : Décryptage C
+  if (shopBox) shopBox.classList.toggle('u7d-on', u7ui.cActif());
   // Solde en fragments entiers (ce qu'on peut dépenser : les prix sont entiers), comme la pastille du HUD.
   const balance = intStr(Math.floor(data.fragments));
   if (shopBalance.textContent !== balance) {
@@ -3285,7 +3612,7 @@ function fillShop(data, fresh) {
     }
     setText(u.name, v.name);
     setText(u.desc, v.desc);
-    if (state === 2) setText(u.levelN, intStr(v.level));
+    if (state === 2) setText(u.levelN, intStr(v.niveau > 0 ? v.niveau : v.level)); // § E6.C6 : niveau écrit
     else if (state === 1) {
       setText(u.buyN, intStr(v.cost));
       // Trop chère : grisée. Le clic reste relié à actions.buy, qui joue le son de refus (§ Q). Soldée : étiquette (§ E1.D).
@@ -3343,18 +3670,38 @@ function fillShop(data, fresh) {
       setText(o.manque, oc.affordable ? '' : x6Manque(oc.cost, data.fragments)); // § E5.X6 (F11)
       setClass(o.row, (oc.affordable ? 'sr-stat sr-overcharge' : 'sr-stat sr-overcharge sr-disabled sr-poor') + (oc.onSale ? ' sr-sale' : ''));
     } else o.last = -1;
+    //#region e6:C6
+    const mt = v.montee; // § E6.C6 (G12) : le niveau suivant
+    const nvShown = !!(mt && mt.available) || (MARCHAND_C6.actif && state === 2 && v.niveau >= ARMES_C4.niveauMax && !shown);
+    if (u.nv.shown !== nvShown) {
+      u.nv.shown = nvShown;
+      u.nv.row.style.display = nvShown ? '' : 'none';
+    }
+    if (nvShown) {
+      const max = !(mt && mt.available);
+      u.nv.de = max ? v.niveau : mt.from;
+      u.nv.a = max ? v.niveau : mt.to;
+      u.nv.lignes = max ? '' : mt.lignes;
+      setText(u.nv.cur, intStr(u.nv.de));
+      setText(u.nv.nxt, max ? '' : intStr(u.nv.a));
+      setText(u.nv.cost, max ? '' : intStr(mt.cost));
+      setText(u.nv.manque, !max && !mt.affordable ? x6Manque(mt.cost, data.fragments) : '');
+      setClass(u.nv.row, max ? 'sr-stat sr-niveau-c6 sr-disabled sr-max' : (mt.affordable ? 'sr-stat sr-niveau-c6' : 'sr-stat sr-niveau-c6 sr-disabled sr-poor') + (mt.onSale ? ' sr-sale' : ''));
+    }
+    //#endregion e6:C6
     // « A3 » : case de l'arsenal (visible si l'arme est possédée, même ordre) et couleur du PALIER de niveau (--c) de la
     // case et de la carte (même échelle que les cases d'armes du HUD : HUD_PALIERS)
     u.tile.style.display = state === 2 ? '' : 'none';
     u.tile.style.order = u.card.style.order;
-    if (state === 2 && u.niv !== v.level) {
-      u.niv = v.level;
-      const coul = HUD_PALIERS[PAL_DE_NIV[Math.max(1, Math.min(v.level, PAL_MAX_NIV))]].couleur;
+    if (state === 2 && u.niv !== v.level * 16 + v.niveau) {
+      u.niv = v.level * 16 + v.niveau; // § E6.U7 : la couleur suit aussi le niveau écrit
+      const coul = PAL_COUL[palArme(v.level, v.niveau)];
       u.card.style.setProperty('--c', coul);
       u.tile.style.setProperty('--c', coul);
-      setText(u.tileN, intStr(v.level));
     }
+    if (state === 2) setText(u.tileN, intStr(v.niveau > 0 ? v.niveau : v.level)); // § E6.C6 : niveau écrit (la couleur suit les rangs)
     if (state === 2) shopRanger(u, v); // § E4.S.8
+    if (state === 2 && shopU6) shopLigneU6(u, v); // § E6.U6
     u.card.classList.toggle('sr-wcard-bas', order >= SHOP_COLS);
   }
   let possedees = 0;
@@ -3389,7 +3736,47 @@ function fillGameOver(data) {
   setText(overCause.plusPct, C && C.groupe ? C.pct + ' %' : '');
   overCause.plus.style.display = C && C.groupe ? '' : 'none';
   overCause.box.style.display = C && (C.detruit || C.groupe) ? '' : 'none';
+  fillVictoireC2(data); // § E6.C2 : titre « Victoire », deux lignes, plaque verte (défaite : rien ne change)
+  fillGameOverU6(data, u6.ecran('fin')); // § E6.U6 : après C2 (le titre de l'écran de fin A)
 }
+
+//#region e6:U6
+const finU6 = { construit: false, kicker: null, portrait: null, stats: null, vals: [], passifs: null, tuiles: [], aucun: null, arsenal: null };
+/** § E6.U6 (écran de fin A) : surtitre, titre, image de l'agent, stats une par ligne, passifs de la partie. Hors combat. */
+function fillGameOverU6(data, on0) {
+  const on = on0 && finU6.construit;
+  overEcran.classList.toggle('sr-u6', on);
+  bilanUI.entetesU6(on);
+  if (!on) return;
+  const F = UI_U6.fin.textes;
+  const A = AGENTS[run.agent];
+  const v = data.victoire || null;
+  setText(finU6.kicker, v !== null ? F.kickerVictoire : F.kickerDefaite.replace('{a}', A.name));
+  setText(overTitre, v !== null ? F.victoire : F.defaite);
+  const src = VITRINE.cartes(A.key, ctx.meta ? ctx.meta.skinChoisi(A.key) : 'base');
+  if (finU6.portrait.getAttribute('src') !== src) finU6.portrait.setAttribute('src', src);
+  setText(finU6.vals[0], formatTime(data.time));
+  setText(finU6.vals[1], intStr(data.wave) + (PARTIE_C2.actif ? ' / ' + intStr(PARTIE_C2.vagues) : ''));
+  setText(finU6.vals[2], intStr(data.level));
+  setText(finU6.vals[3], intStr(data.kills));
+  setText(finU6.vals[4], intStr(ctx.chests && ctx.chests.ouverts ? ctx.chests.ouverts() : 0));
+  let n = 0;
+  for (let k = 0; k < finU6.tuiles.length; k++) {
+    const T = finU6.tuiles[k];
+    const id = itemsMod ? itemsMod.slots[k] : -1;
+    T.t.racine.style.display = id >= 0 ? '' : 'none';
+    if (id < 0) continue;
+    n++;
+    T.t.use.setAttribute('href', ITEM_HREF[id]);
+    // rareté A : un objet né d'une fusion porte Root ; les autres passifs restent neutres (pas de rareté de tirage)
+    T.t.poser(id >= ITEM_COUNT && id < PB_UI ? UI_U6.rarete.fusion : -1);
+    const niv = itemsMod.slotStacks(k);
+    const max = itemsMod.maxCase ? itemsMod.maxCase(k) : 0;
+    setText(T.n, max > 0 && niv >= max ? F.max : intStr(niv));
+  }
+  finU6.aucun.style.display = n === 0 ? '' : 'none';
+}
+//#endregion e6:U6
 
 /** § E4.C : ce que montre le bilan de l'écran de fin (tests). */
 export function bilanInspect() {
@@ -3536,6 +3923,41 @@ function buildChest() {
   }
   chest.appendChild(chestFrags);
   chestBox = chest;
+  //#region e6:U6
+  // § E6.U6 (coffre C) : la scène de la surenchère (jauge, coffre, rayons, flash), le dos et la case de rareté des lots,
+  // le bouton « Tout prendre » (Entrée fait la même chose)
+  chestU6Btn = button(UI_U6.coffre.textes.toutPrendre, 'sr-btn sr-primary u6-coffre-prendre', () => actions.takeLot(0));
+  chest.appendChild(chestU6Btn);
+  u6.coffreBuild({
+    box: chest, titre: chestTitle, lead: chestLead, lots: lotCards, bouton: chestU6Btn, audio, SFX, JP, leadLots: '',
+    niveauxLot: niveauxLotC6,
+    eclat: (v) => jackpotBurst(v),
+    pret: () => {
+      chestReady = true;
+      chestBox.classList.add('sr-chest-ready');
+      setText(chestHint, '');
+    },
+  });
+  //#endregion e6:U6
+  //#region e6:COFFRE2
+  // § E6.COFFRE2 : l'écran du coffre v2, construit une fois dans la même racine (il remplace le contenu d'avant quand
+  // COFFRE2.v2.actif) ; images du coffre préparées une fois (aucune chaîne par image)
+  const IMG_C2 = {};
+  for (const t of [1, 3, 5]) {
+    IMG_C2[t] = [];
+    for (let r = 0; r < RARITIES.length; r++) IMG_C2[t].push(['ferme', 'ouvert'].map((e) => 'assets/ui/coffre-u6/coffre-' + t + '-' + r + '-' + e + '.webp'));
+  }
+  const C2_BASE = new Float64Array(FICHE_STATS.lignes.length);
+  coffre2.build({
+    racine: chest, el, icon, chests: ctx.chests, weapons, items: itemsMod, actions, audio, SFX,
+    hrefArme, itemHref: (id) => ITEM_HREF[id],
+    statsValeurs: (tot) => caracValeurs(run.agent, true, tot, C2_BASE),
+    statTexte: caracTexte,
+    imgCoffre: (t, r, ouvert) => IMG_C2[t][r][ouvert ? 1 : 0],
+    cadenas: 'assets/ui/kit-pixel/cadenas-44.png',
+    poolRoule: SLOT_HREF.concat(ITEM_HREF.slice(0, ITEM_COUNT)),
+  });
+  //#endregion e6:COFFRE2
   addScreen(SCREEN.CHEST, chest);
 }
 
@@ -3559,9 +3981,27 @@ function setLotState(k, state) {
 
 function fillChest(data) {
   chestView = data;
+  //#region e6:COFFRE2
+  if (COFFRE2.v2.actif) {
+    chestBox.classList.remove('sr-u6');
+    coffre2.remplir(data, data.serial !== chestSerial);
+    chestSerial = data.serial;
+    return;
+  }
+  chestBox.classList.remove('c2-actif');
+  //#endregion e6:COFFRE2
+  //#region e6:U6
+  const coffreU6 = !!data.big && u6.ecran('coffre');
+  chestBox.classList.toggle('sr-u6', coffreU6);
+  if (coffreU6) {
+    fillChestU6(data);
+    return;
+  }
+  //#endregion e6:U6
   // § E3.A : gros lot — titre, phrase, pas de relance / passe / bannissement
-  setText(chestTitle, data.big ? JP.title + ' · ' + data.size + ' LOTS' : CHT.title);
-  setText(chestLead, data.big ? JP.lead : CHT.lead);
+  setText(chestTitle, data.big && data.size > 1 ? JP.title + ' · ' + data.size + ' LOTS' : COFFRES_C6.actif ? COFFRES_C6.textes.titre : CHT.title); // § E6.C6 : 1 lot = pas un « gros lot »
+  setText(chestLead, COFFRES_C6.actif ? COFFRES_C6.textes.lead : data.big ? JP.lead : CHT.lead); // § E6.C6 : tout est gagné
+  chestFoot.style.display = COFFRES_C6.actif && !COFFRES_C6.outils ? 'none' : ''; // § E6.C6 : rien à relancer, passer ni bannir
   chestBox.classList.toggle('sr-chest-big', !!data.big);
   chestBox.classList.toggle('sr-chest-big5', !!data.big && data.size >= 5);
   setText(chestPending, data.pending > 0 ? '+ ' + data.pending + ' ' + CHT.pending : '');
@@ -3614,9 +4054,66 @@ function fillChest(data) {
   setText(chestHint, data.banishing ? CHT.banishing : !chestReady && data.skippable ? CHT.skipAnim : '');
 }
 
+//#region e6:U6
+let chestU6Btn = null;
+/** § E6.U6 (coffre C) : remplissage du coffre « surenchère » (tout est gagné : le chemin du gros lot). Hors combat. */
+function fillChestU6(data) {
+  chestFoot.style.display = 'none';
+  setText(chestPending, data.pending > 0 ? '+ ' + data.pending + ' ' + CHT.pending : '');
+  for (let k = 0; k < lotCards.length; k++) {
+    const c = lotCards[k];
+    const d = k < data.count ? data.lots[k] : null;
+    c.card.style.display = d ? '' : 'none';
+    if (!d) continue;
+    c.use.setAttribute('href', '#' + d.icon);
+    setText(c.name, d.name);
+    colorer(c.desc, d.desc);
+    const evo = d.kind === LOT_EVOLUTION && d.id >= 0 && d.id < EVOLUTIONS.length;
+    if (evo) c.rec.poser(recetteEvolution(d.id));
+    c.rec.racine.style.display = evo ? '' : 'none';
+    for (let q = 0; q < c.lines.length; q++) {
+      const t = q < d.lines.length && !(evo && q === 0) ? d.lines[q] : '';
+      colorer(c.lines[q], t);
+      c.lines[q].style.display = t ? '' : 'none';
+    }
+  }
+  const nouveau = data.serial !== chestSerial;
+  if (nouveau) {
+    chestSerial = data.serial;
+    CHEST_T[0] = 0;
+    chestReady = false;
+    chestBox.classList.remove('sr-chest-ready');
+    chestVox.className = 'sr-chest-vox';
+    chestFrags.className = 'sr-chest-frags';
+    chestStops = data.count - 1; // l'ancienne roulette du gros lot ne joue plus (updateJackpot n'est pas appelé)
+    chestFragsPlayed = JP.fragSounds;
+    for (let k = 0; k < data.count; k++) {
+      lotCards[k].state = 2;
+      lotCards[k].tier = data.lots[k].rarity;
+      setClass(lotCards[k].card, CLS_LOT[2]);
+    }
+  }
+  u6.coffreFill(data, nouveau);
+  setText(chestHint, '');
+}
+//#endregion e6:U6
+
 /** Roulette (F12, état CHEST seulement — hors combat) : bandes, paliers de rareté, sons, gros lot. */
 function updateChest(realDt) {
   const v = chestView;
+  //#region e6:COFFRE2
+  if (coffre2.actif()) {
+    coffre2.update(realDt);
+    return;
+  }
+  //#endregion e6:COFFRE2
+  //#region e6:U6
+  if (v !== null && v.big && v.open && v.serial === chestSerial && chestBox.classList.contains('sr-u6')) {
+    if (realDt > 0) CHEST_T[0] += realDt;
+    u6.coffreUpdate(CHEST_T[0]);
+    return;
+  }
+  //#endregion e6:U6
   if (v !== null && v.big && v.open && v.serial === chestSerial) {
     if (realDt > 0) CHEST_T[0] += realDt;
     updateJackpot(v, CHEST_T[0]);
@@ -3692,7 +4189,7 @@ function updateJackpot(v, t) {
     if (k === v.count - 1) jackpotBurst(v);
   }
   // pluie de fragments : FRAG_RAIN rejoué en série après le dernier arrêt
-  if (chestStops === v.count - 1 && chestFragsPlayed < JP.fragSounds) {
+  if (chestStops === v.count - 1 && chestFragsPlayed < JP.fragSounds && !(v.size <= 1 && COFFRES_C6.actif)) { // § E6.C6 : pas de pluie pour 1 lot
     const since = t - (v.firstStop + (v.count - 1) * v.stagger);
     const due = Math.floor(since / JP.fragEvery) + 1;
     while (chestFragsPlayed < due && chestFragsPlayed < JP.fragSounds) {
@@ -3703,11 +4200,21 @@ function updateJackpot(v, t) {
   if (!chestReady && t >= v.revealSeconds - JP.holdSeconds && chestStops === v.count - 1) {
     chestReady = true;
     chestBox.classList.add('sr-chest-ready');
-    setText(chestHint, JP.take);
+    setText(chestHint, v.size <= 1 && COFFRES_C6.actif ? COFFRES_C6.textes.prendre : JP.take); // § E6.C6
   }
 }
 
 function jackpotBurst(v) {
+  if (v.size <= 1 && COFFRES_C6.actif) {
+    // § E6.C6 : un coffre d'un lot (tout est gagné, chemin du gros lot) n'est pas un gros lot : ni son, ni pluie de fragments
+    if (v.maxRarity >= CH.bigFrom) {
+      camera.addTrauma(CH.bigTrauma, TRAUMA.BOSS);
+      chestVox.style.setProperty('--rc', v.rarities[v.maxRarity].color);
+      flipVox = !flipVox;
+      chestVox.className = flipVox ? 'sr-chest-vox sr-vox-a' : 'sr-chest-vox sr-vox-b';
+    }
+    return;
+  }
   audio.play(SFX.JACKPOT);
   const top = v.maxRarity;
   chestFrags.style.setProperty('--rc', v.rarities[top].color);
@@ -3724,8 +4231,16 @@ function jackpotBurst(v) {
 
 /** Entrée (main.skipChestAnimation) : la roulette saute à sa fin ; seul le son de la plus haute rareté est joué. */
 export function skipChestAnimation() {
+  if (coffre2.actif()) return; // § E6.COFFRE2 : Entrée ne passe jamais la roulette du coffre v2
   const v = chestView;
   if (v === null || chestReady) return;
+  //#region e6:U6
+  if (v.big && chestBox.classList.contains('sr-u6')) {
+    u6.coffreSauter(); // § E6.U6 : tout saute à la fin (son du plus haut palier, éclat), puis « Tout prendre »
+    CHEST_T[0] = v.revealSeconds;
+    return;
+  }
+  //#endregion e6:U6
   if (v.big) {
     // § E3.A : toutes les bandes s'arrêtent d'un coup ; le gros lot sonne une fois
     for (let k = 0; k < v.count; k++) {
@@ -3738,7 +4253,7 @@ export function skipChestAnimation() {
     CHEST_T[0] = v.revealSeconds;
     chestReady = true;
     chestBox.classList.add('sr-chest-ready');
-    setText(chestHint, JP.take);
+    setText(chestHint, v.size <= 1 && COFFRES_C6.actif ? COFFRES_C6.textes.prendre : JP.take); // § E6.C6
     return;
   }
   for (let k = 0; k < v.count; k++) {
@@ -3875,6 +4390,7 @@ export function setScreen(id, data) {
   journalX10Reset(); // § E5.X10 : « Copié » et la zone de copie à la main se referment
   // En partie (aucun écran), la souris ne sert à rien : son curseur est caché.
   document.documentElement.classList.toggle('sr-en-jeu', !shown);
+  u6.pleinEcran(id); // § E6.U6 : une UI plein écran s'ouvre → le HUD glisse hors de l'écran (data-sr-plein-ecran)
 }
 
 /** Même écran, nouvelles données (boutique après un achat, choix de bonus suivant). */
@@ -3960,9 +4476,12 @@ export function showBanner(text, seconds = WAVES.banner.seconds) {
 }
 
 export function reset() {
+  C2_LAST.fill(-1); // § E6.C2
+  V7L.fill(-1); // § E6.HUD7
   setScreen(SCREEN.NONE);
   setCountdown(0);
   resetToast(); // § E4.A.6
+  retours.reset(); // § E6.RB
   bannerText = null;
   queueLen = 0;
   queueHead = 0;
@@ -3991,6 +4510,7 @@ export function reset() {
   carriersShown = 0;
   carrierLast.fill(-100000);
   consignes.reset(); // § E5.L
+  deblocages.reset(); // § E6.C12 : file relue dans la méta (déblocages pas encore présentés)
 }
 
 // ----- Chemin chaud ----------------------------------------------------------------------------------------------------
@@ -4259,13 +4779,17 @@ export function update(realDt) {
       }
     }
   }
-  if (screen === SCREEN.AGENT || screen === SCREEN.HUB || screen === SCREEN.TITLE) plxUpdate(realDt); // § E2.D, § E4.B.2, § E4.I.6 : parallaxe commune
+  // § E2.D, § E4.B.2, § E4.I.6 : parallaxe commune (hub, titre ; plus l'écran Agents depuis § E6.U5)
+  if (screen === SCREEN.HUB || screen === SCREEN.TITLE) plxUpdate(realDt);
   updateToast(realDt); // § E4.A.6
   consignes.update(realDt); // § E5.L : bulles de consigne (cachées sous les écrans de choix)
+  deblocages.update(realDt); // § E6.C12 : fenêtres de déblocage (cachées sous les écrans de choix)
+  ascHud.update(); // § E6.C10 : jauge d'Ascension (n'écrit que ce qui change)
   if (screen === SCREEN.GAMEOVER) bilanUI.update(realDt); // § E4.C : montée des Cycles (hors combat)
   if (!hudVisible) return;
   updateEffects(); // § E3.C
   recapUpdate(realDt); // § E5.E.2
+  retours.update(realDt, screen !== SCREEN.NONE); // § E6.RB
 
   // PV : nombre, maximum, barre, alerte sous UI.hpLowFraction.
   const hp = Math.ceil(P.hp);
@@ -4354,6 +4878,7 @@ export function update(realDt) {
   if (palier !== null) majPalier(shownState, wave, clock);
   if (palier !== null) palierMasqueF7(); // § E5.X10 (F7) : piste cachée sous un écran ou une bannière
   if (palX6Term !== null) majTerminalX6(realDt); // § E5.X6 (D5, H7)
+  majHudC2(); // § E6.C2 (G1) : temps total (réécrit quand la seconde change)
   // Record (§ E1.D) : la vague du meilleur score (« — » sans record) ; cyan dès qu'il est battu pendant la partie.
   const best = game.best;
   const record = best ? Math.floor(best.wave) : 0;
@@ -4394,16 +4919,18 @@ export function update(realDt) {
         slot.slot.setAttribute('aria-label', ev >= 0 ? EVO_TITLE[ev] : SLOT_TITLE[w]); // § E5.X7 : plus de title (la bulle du jeu le remplace)
       }
     }
-    if (lv !== lastWeaponLevel[k]) {
+    const cleNiv = lv * 16 + (w >= 0 ? weapons.getNiveauEcrit(w) : 0); // § E6.C6 : rangs (couleur) et niveau écrit (chiffre)
+    if (cleNiv !== lastWeaponLevel[k]) {
       // § E5.E.1 : la classe change avec l'arme, le passage vide ↔ possédée, ou le PALIER de couleur du niveau
-      const pal = lv > 0 ? PAL_DE_NIV[lv < PAL_MAX_NIV ? lv : PAL_MAX_NIV] : -1;
+      const pal = lv > 0 ? palArme(lv, cleNiv & 15) : -1; // § E6.U7 : niveau écrit → rareté
       if (lastWeaponLevel[k] < 0 || pal !== lastSlotPal[k]) {
         lastSlotPal[k] = pal;
         const sigk = w === agentSignature(run.agent);
         slot.slot.className = pal < 0 ? CLS_SLOT_EMPTY : ev >= 0 ? (sigk ? CLS_SLOT_ROOT_PAL_EVO[pal] : CLS_SLOT_PAL_EVO[pal]) : sigk ? CLS_SLOT_ROOT_PAL[pal] : CLS_SLOT_PAL[pal];
       }
-      if (lv > 0) slot.lv.textContent = intStr(lv);
-      lastWeaponLevel[k] = lv;
+      if (lv > 0) slot.lv.textContent = intStr(cleNiv & 15); // § E6.C6 : le niveau écrit (1 à 8), plus le niveau des rangs
+      if (v7 !== null) slot.slot.dataset.v7 = lv <= 0 ? '' : ev >= 0 ? 'evo' : (cleNiv & 15) >= ARMES_C4.niveauMax ? 'max' : ''; // § E6.HUD7 : ★ / MAX, cadre or (ui-pile.css)
+      lastWeaponLevel[k] = cleNiv;
     }
     // § E3.H : jauge horloge de l'arme en recharge
     // § E5.E.7 : lame de phase, katana (et marteau enchaîné, § E5.F.14) — crans du combo en cours, horloge de la pause avant le combo suivant, éclat « prêt »
@@ -4455,6 +4982,7 @@ export function update(realDt) {
       if (n !== lastItemStacks[k]) {
         lastItemStacks[k] = n;
         s.n.textContent = n > 0 ? intStr(n) : ''; // § E4.T.1 : une case vidée (fusion) perd le chiffre de l'objet parti
+        if (v7 !== null) s.slot.dataset.v7 = n >= PASSIFS_C5.niveauMax ? 'max' : ''; // § E6.HUD7 : MAX, cadre or
       }
       // § E3.H : jauge horloge (Pare-feu, Coque réactive, Sauvegarde, objets en mode recharge)
       if (s.cd && k < CD_SLOTS) paintCd(s.cd, CD_SLOTS + k, id < 0 ? -1 : itemsMod.slotCooldownStep(k, RECHARGE.steps), realDt); // cran entier (§ V)
@@ -4480,10 +5008,12 @@ export function update(realDt) {
   if (dash !== last[L_DASH]) {
     last[L_DASH] = dash;
     dashFill.style.transform = SCALE_DASH[dash];
+    if (v7 !== null) v7.dash.style.setProperty('--p', PCT_DASH[dash]); // § E6.HUD7 d3 : voile de recharge de la touche
     const charging = dash < DASH_Q ? 1 : 0;
     if (charging !== last[L_CHARGING]) {
       last[L_CHARGING] = charging;
       dashRow.className = charging === 1 ? CLS_DASH_CHARGING : CLS_DASH;
+      if (v7 !== null) v7.dash.classList.toggle('sr-v7-charge', charging === 1);
     }
   }
 
@@ -4503,10 +5033,13 @@ export function update(realDt) {
   if (bossRank !== last[L_BOSS_RANK]) {
     last[L_BOSS_RANK] = bossRank;
     if (bossRank > 0) {
-      bossName.textContent = bossRank < BOSS_NAMES.length ? BOSS_NAMES[bossRank] : bossNomRang(bossRank);
+      bossName.textContent = bossMod.estFinal() ? (bossMod.estMarionnettiste() ? BOSS_MARIO_NOM.nom : BOSS_C2B_NOM.final.nom) : bossRank < BOSS_NAMES.length ? BOSS_NAMES[bossRank] : bossNomRang(bossRank); // § E6.C2b : boss final
       const en = bossMod.getEnragePercent();
       bossTickEnrage.style.display = en > 0 && en < 100 ? 'block' : 'none';
       if (en > 0 && en < 100) bossTickEnrage.style.left = PERCENT[en];
+      const p2 = bossMod.getPhase2Percent(); // § E6.C2b : repère de la phase 2 (66 % pour le boss final)
+      if (bossTickP2 !== null && p2 > 0 && p2 < 100) bossTickP2.style.left = PERCENT[p2];
+      if (v7 !== null && v7.bt) v7.bt.style.backgroundImage = bossMod.estMarionnettiste() ? V7_TETE_MARIO : V7_TETE_BASE; // § E6.BOSS : un portrait par boss (HUD 7)
     }
   }
   const bossShield = boss >= 0 && E.bossShield > 0 ? 1 : 0;
@@ -4515,6 +5048,7 @@ export function update(realDt) {
     bossBox.className = CLS_BOSS[bossShield];
   }
 
+  majHudV7(realDt, level, xp, wave, clock, clockState, boss); // § E6.HUD7
   updateArrows();
   updateBeacon();
   updateCarrierBeacons(); // § E2.C
@@ -4522,6 +5056,7 @@ export function update(realDt) {
 }
 
 export function inspect(out) {
+  out.retours = retours.inspect({}); // § E6.RB
   out.screen = screen;
   out.hudVisible = hudVisible;
   out.countdown = countdown;
@@ -4542,6 +5077,7 @@ export function inspect(out) {
   out.recordText = recordNum ? recordNum.textContent : '';
   out.recordNew = last[L_RECORD_STATE] === 1;
   out.bossName = bossName ? bossName.textContent : '';
+  out.hudV7 = hudV7Inspect(); // § E6.HUD7
   out.bossShielded = last[L_BOSS_SHIELD] === 1;
   out.bossEnrageTick = bossTickEnrage && bossTickEnrage.style.display !== 'none' ? bossTickEnrage.style.left : '';
   // § E2.D
@@ -4698,14 +5234,15 @@ function fillFusion(d) {
   setText(fusionName, d.name);
   fusionCaseA.use.setAttribute('href', '#' + d.a.icon);
   fusionCaseB.use.setAttribute('href', '#' + d.b.icon);
-  setText(fusionCaseA.n, '×' + d.a.stacks);
-  setText(fusionCaseB.n, '×' + d.b.stacks);
+  const nivF = (n) => (PASSIFS_C5.actif ? PASSIFS_C5.textes.niv.replace('{n}', intStr(n)) : '×' + n); // § E6.C5 : niveaux
+  setText(fusionCaseA.n, nivF(d.a.stacks));
+  setText(fusionCaseB.n, nivF(d.b.stacks));
   setText(fusionNameA, d.a.name);
   setText(fusionNameB, d.b.name);
   fusionUse.setAttribute('href', '#' + d.icon);
   setText(fusionBox._card._name, d.name);
   setText(fusionRule, d.rule);
-  setText(fusionKeeps, FUSION_SCREEN.keeps + ' ' + d.a.name + ' (×' + d.a.stacks + ') et ' + d.b.name + ' (×' + d.b.stacks + ').');
+  setText(fusionKeeps, FUSION_SCREEN.keeps + ' ' + d.a.name + ' (' + nivF(d.a.stacks) + ') et ' + d.b.name + ' (' + nivF(d.b.stacks) + ').');
   fusionNew.style.display = d.first ? '' : 'none';
   // relance des animations SANS lecture de mise en page (règle de ui.js, ui.test — fusion du groupe 2) : la classe de
   // lecture est posée, puis chaque animation CSS déjà en cours (2e fusion d'affilée, écran resté affiché) repart de 0.
@@ -5008,9 +5545,11 @@ function fillSalves(kind, id, n, max) {
  * 4-6, bleu 7-9, violet, jaune, orange, rouge 19-21) ; data-genre laisse le CSS n'afficher « NIV. » que pour une arme.
  */
 const GENRES_DETAIL = ['', 'arme', 'objet', 'bonus'];
-function couleurNiveau(genre, n) {
+function couleurNiveau(genre, n, ecrit = 0) {
   const p = n >= 1 ? PAL_DE_NIV[Math.min(n, PAL_MAX_NIV)] : 0;
-  detailBox.style.setProperty('--nc', n >= 1 ? HUD_PALIERS[p].couleur : 'var(--pile-gris, #8ea69a)');
+  // § E6.U7 : une arme prend la couleur de la rareté de son niveau écrit (UI_U7.niveauRarete)
+  const c = genre === D_ARME && PAL_U7 ? PAL_COUL[rareteNiveauArme(ecrit)] : HUD_PALIERS[p].couleur;
+  detailBox.style.setProperty('--nc', n >= 1 ? c : 'var(--pile-gris, #8ea69a)');
   detailBox.dataset.genre = GENRES_DETAIL[genre];
 }
 
@@ -5032,15 +5571,15 @@ function fillDetail(genre, k) {
     detailIcon.setAttribute('href', hrefArme(w));
     // 16/11, point 4 : « ARME » n'est pas une rareté — la signature est Root (comme sa case du HUD, CLS_SLOT_ROOT) ;
     // une arme de coffre a la rareté de son lot (chests.weaponRarity) ; sinon (debug) : pas de pastille de rareté
-    const rr = sig ? 5 : ctx.chests && ctx.chests.weaponRarity ? ctx.chests.weaponRarity(w) : -1;
+    const rr = sig ? (UI_U7.actif ? UI_U7.depart : 5) : ctx.chests && ctx.chests.weaponRarity ? ctx.chests.weaponRarity(w) : -1;
     detailRarete.root.style.display = rr >= 0 || evo >= 0 ? '' : 'none';
     if (evo >= 0) detailRareteSet(EVOLUTION_UI.rarete, EVOLUTION_UI.couleur);
     else if (rr >= 0) detailRareteSet(RARITIES[rr].name, hexColor(RARITIES[rr].color));
     else detailBox.style.setProperty('--dc', SLOT_COLOR[w]);
     setText(detailNiv.label, 'NIV.');
     const oc = weapons.getOvercharge ? weapons.getOvercharge(w) : 0;
-    setText(detailNiv.value, String(weapons.getWeaponLevel(w)) + (oc > 0 ? ' +' + oc : ''));
-    couleurNiveau(D_ARME, weapons.getWeaponLevel(w));
+    setText(detailNiv.value, String(weapons.getNiveauEcrit(w)) + (oc > 0 ? ' +' + oc : '')); // § E6.C6 : niveau écrit
+    couleurNiveau(D_ARME, weapons.getWeaponLevel(w), weapons.getNiveauEcrit(w));
     const labs = W.statLabels || [];
     const units = W.statUnits || [];
     const Rc = ctx.cooldowns;
@@ -5072,10 +5611,19 @@ function fillDetail(genre, k) {
     if (id < 0) return false;
     detailIcon.setAttribute('href', ITEM_HREF[id]);
     const piles = itemsMod.slotStacks(k);
-    setText(detailNiv.label, 'PILES');
-    setText(detailNiv.value, '×' + piles);
+    setText(detailNiv.label, PASSIFS_C5.actif ? PASSIFS_C5.textes.niveau : 'PILES'); // § E6.C5 : un niveau, plus des piles
+    setText(detailNiv.value, PASSIFS_C5.actif ? piles + '/' + PASSIFS_C5.niveauMax : '×' + piles);
     couleurNiveau(D_OBJET, piles);
-    if (id < ITEM_COUNT) {
+    if (id >= PB_UI) {
+      // § E6.C5 : un bonus dans la rangée des passifs — comme la fenêtre d'une statistique
+      const b = PROGRESSION.bonuses[id - PB_UI];
+      setText(detailGenre, PASSIFS_C5.textes.passif);
+      setText(detailNom, b.name);
+      detailRarete.root.style.display = 'none';
+      detailBox.style.setProperty('--dc', hexColor(PASSIFS_C5.couleurBonus));
+      detailLigne(0, PASSIFS_C5.bonus[b.key].ligne, texteBonusC5(b, piles), '');
+      setText(detailEffet, b.effet || '');
+    } else if (id < ITEM_COUNT) {
       const I = ITEMS[id];
       setText(detailGenre, 'OBJET');
       setText(detailNom, I.name);
@@ -5126,11 +5674,12 @@ function fillDetail(genre, k) {
     // 16/11, point 4 : une statistique n'a pas de rareté (« Système » n'en est pas une) — pas de pastille
     detailRarete.root.style.display = 'none';
     detailBox.style.setProperty('--dc', 'var(--ca-bord, #74e09a)');
-    setText(detailNiv.label, 'PILES');
+    const c5 = PASSIFS_C5.actif; // § E6.C5 : valeurs de G4, un niveau
+    setText(detailNiv.label, c5 ? PASSIFS_C5.textes.niveau : 'PILES');
     setText(detailNiv.value, n + '/' + b.maxStacks);
     couleurNiveau(D_BONUS, n);
-    detailLigne(0, 'Par niveau', b.desc, ''); // § E4.N.2 (« Par pile » avant)
-    detailLigne(1, 'Total actuel', n > 0 ? bonusTotal(b, n) : '—', '');
+    detailLigne(0, 'Par niveau', c5 ? texteBonusC5(b, 1) : b.desc, ''); // § E4.N.2 (« Par pile » avant)
+    detailLigne(1, 'Total actuel', n > 0 ? (c5 ? texteBonusC5(b, n) : bonusTotal(b, n)) : '—', '');
     setText(detailEffet, b.effet || ''); // 16/11 (13b) : à quoi sert la statistique
     return true;
   }
@@ -5327,6 +5876,12 @@ export function toastSucces(s) {
 function showToast(s) {
   const D = ctx.defis;
   toastCur = s;
+  if (ascHud.toast(s, toastKicker, toastName, toastReward)) {
+    // § E6.C10 : palier du passif, jauge d'Ascension pleine (le son est celui de la jauge, joué par ascension.js)
+    toastEl.className = CLS_TOAST[1];
+    toastT[0] = DEFIS.toastSeconds;
+    return;
+  }
   if (s === TOAST_SAUVE.SAUVE || s === TOAST_SAUVE.SAUVE_PLEIN) {
     // § E4.Q.3 : Sauvegarde ramassée (textes fixes de config ; le son est SAUVE_PRISE, joué par disquette.js)
     const plein = s === TOAST_SAUVE.SAUVE_PLEIN;
@@ -5395,7 +5950,7 @@ export function inspectToast() {
 function stylesE5(rs) {
   let css = '';
   // (sélecteur plus fort que la couleur par défaut de ui.css : [data-sr-theme] .sr-hud .sr-weapons .sr-weapon)
-  for (let k = 0; k < HUD_PALIERS.length; k++) css += '[data-sr-theme] .sr-hud .sr-weapons .sr-weapon.sr-pal-' + k + '{--lc:' + HUD_PALIERS[k].couleur + '}';
+  for (let k = 0; k < PAL_COUL.length; k++) css += '[data-sr-theme] .sr-hud .sr-weapons .sr-weapon.sr-pal-' + k + '{--lc:' + PAL_COUL[k] + '}'; // § E6.U7
   for (let t = 0; t < RECAP.types.length; t++) css += '.sr-rc-l.sr-rc-t' + t + '{--c:' + RECAP.types[t].couleur + '}';
   // pièce : une clé par image de pieceSequence() (décalage d'un nombre ENTIER de cadres, --sr-pc hérité de .sr-px),
   // tenue jusqu'à la clé suivante (step-end, ui.css) ; dernière clé = première image (la boucle reprend sans saut)
@@ -5822,7 +6377,7 @@ export function caracValeurs(a, live, tot, base) {
     else if (id === 'blindage') { b = 1 - S.damageTakenMul; t = 1 - mods.damageTakenMul; }
     else if (id === 'vitesse') { b = PLAYER.speed * S.speedMul; t = PLAYER.speed * mods.moveSpeedMul; caracRef[k] = PLAYER.speed; }
     else if (id === 'degats') { b = 1 + conv; t = mods.damageMul; }
-    else if (id === 'cadence') { b = 1; t = mods.fireRateMul; }
+    else if (id === 'cadence') { b = 1; t = mods.fireRateMul * ASC[ASC_PALIER_CADENCE]; } // § E6.C10 : palier de l'Éclaireur
     else if (id === 'zone') { b = 1; t = mods.areaMul; }
     else if (id === 'critChance') { b = PLAYER.critChance; t = PLAYER.critChance + mods.critChanceAdd; }
     else if (id === 'critMul') { b = PLAYER.critMul; t = PLAYER.critMul + mods.critMulAdd; }
@@ -6046,6 +6601,7 @@ let shopSoinX7 = null; // § E5.X7 (H6) : « Soin du marchand : +N PV » sous le
 function hudX7(weaponBox, itemBox, frag) {
   weaponBox.dataset.lab = HUD_X7.armes; // libellés courts (ui.css : attr(data-lab), pseudo-élément : aucun enfant de plus)
   itemBox.dataset.lab = HUD_X7.objets;
+  if (PASSIFS_C5.actif) itemBox.classList.add('sr-passifs-c5'); // § E6.C5 : un niveau dans la case, plus de « × » (ui.css)
   for (let k = 0; k < weaponBox.children.length; k++) weaponBox.children[k].dataset.x7 = 'a' + k;
   for (let k = 0; k < itemBox.children.length; k++) itemBox.children[k].dataset.x7 = 'o' + k;
   frag.dataset.x7 = 'f';
@@ -6071,12 +6627,16 @@ function bulleX7Lignes(cle) {
     const w = weapons !== null ? weapons.slots[k] : -1;
     if (!(w >= 0)) return ['Case d’arme vide', 'Un coffre peut vous donner une arme.'];
     const ev = evoDe(w);
-    return [HUD_X7.arme.replace('{n}', ev >= 0 ? EVOLUTIONS[ev].name : WEAPONS[w].name).replace('{v}', intStr(weapons.getWeaponLevel(w))), ev >= 0 ? EVOLUTIONS[ev].rule : WEAPONS[w].desc];
+    return [HUD_X7.arme.replace('{n}', ev >= 0 ? EVOLUTIONS[ev].name : WEAPONS[w].name).replace('{v}', intStr(weapons.getNiveauEcrit(w))), ev >= 0 ? EVOLUTIONS[ev].rule : WEAPONS[w].desc]; // § E6.C6 : niveau écrit
   }
   if (cle[0] === 'o') {
     const id = itemsMod !== null ? itemsMod.slots[k] : -1;
-    if (!(id >= 0)) return ['Case d’objet vide', 'Les cartes de niveau et les coffres donnent des objets.'];
-    const t = HUD_X7.objet.replace('{n}', ITEM_TITLE[id]).replace('{v}', intStr(itemsMod.slotStacks(k)));
+    if (!(id >= 0)) return PASSIFS_C5.actif ? PASSIFS_C5.textes.caseVide : ['Case d’objet vide', 'Les cartes de niveau et les coffres donnent des objets.'];
+    const t = (PASSIFS_C5.actif ? PASSIFS_C5.textes.bulle : HUD_X7.objet).replace('{n}', ITEM_TITLE[id]).replace('{v}', intStr(itemsMod.slotStacks(k))); // § E6.C5 : niveau
+    if (id >= PB_UI) {
+      const B = PROGRESSION.bonuses[id - PB_UI];
+      return [t, PASSIFS_C5.bonus[B.key].ligne + ' : ' + texteBonusC5(B, itemsMod.slotStacks(k))]; // § E6.C5 : bonus de la rangée
+    }
     if (id >= ITEM_COUNT) return [t, ITEMS[FUSIONS[id - ITEM_COUNT].a].name + ' + ' + ITEMS[FUSIONS[id - ITEM_COUNT].b].name];
     const I = ITEMS[id];
     return [t, I.what.charAt(0).toUpperCase() + I.what.slice(1) + ' : ' + itemText(id, itemsMod.getStacks(id))];
@@ -6256,3 +6816,527 @@ export function palierF7Inspect() {
   return F7[0];
 }
 //#endregion e5:X10-journal
+
+//#region e6:C2
+// § E6.C2 (G1) — temps total de la partie (game.tempsTotal : temps réel en PLAYING, la base du chrono des vagues) en « m:ss », à droite du
+// bloc VAGUE / CHRONO ; pendant une Initiation, « Initiation : vague 10 » à gauche (le but de la partie). Chaînes créées
+// une fois (TEMPS_STR, 0:00 à 99:59) ; réécrit seulement quand la seconde affichée change (aucune allocation par image).
+// Écran de victoire : le même que la défaite (fillGameOver), titre PARTIE_C2.textes.titre, deux lignes (une idée, un
+// chiffre au plus par ligne), plaque verte (.sr-over-victoire, ui-pile.css), sans « Détruit par ».
+import { PARTIE_C2 } from './config.js';
+const TEMPS_MAX = 5999;
+const TEMPS_STR = [];
+for (let k = 0; k <= TEMPS_MAX; k++) TEMPS_STR.push(Math.floor(k / 60) + ':' + (k % 60 < 10 ? '0' : '') + (k % 60));
+const C2_LAST = new Int32Array(2).fill(-1); // [0] secondes affichées, [1] vague de fin de l'Initiation affichée (0 = aucune)
+let tempsBox = null;
+let tempsNum = null;
+let initBox = null;
+let overEcran = null;
+let overVict = null;
+let overVictL1 = null;
+let overVictL2 = null;
+let overLabel0 = null;
+let tempsLab = null; // § E6.C2b
+let overVictL3 = null; // § E6.C2b
+let overVictL4 = null;
+
+function buildHudC2() {
+  tempsBox = el('div', 'sr-hud-temps');
+  tempsNum = el('span', 'sr-num sr-hud-temps-num', TEMPS_STR[0]);
+  tempsLab = el('span', 'sr-hud-temps-lab', PARTIE_C2.textes.hud); // § E6.C2b : « Purge » pendant la Purge
+  tempsBox.append(tempsLab, tempsNum);
+  initBox = el('div', 'sr-hud-initiation', '');
+  initBox.style.display = 'none';
+  hud.append(tempsBox, initBox);
+}
+
+function majHudC2() {
+  if (majHudC2b()) return; // § E6.C2b : pendant la Purge, ses secondes et son multiplicateur à la place
+  let t = Math.floor(game.tempsTotal);
+  if (!(t > 0)) t = 0;
+  else if (t > TEMPS_MAX) t = TEMPS_MAX;
+  if (t !== C2_LAST[0]) {
+    C2_LAST[0] = t;
+    tempsNum.textContent = TEMPS_STR[t];
+  }
+  const iv = game.initiation ? game.derniereVague : 0;
+  if (iv !== C2_LAST[1]) {
+    C2_LAST[1] = iv; // une fois par partie : la chaîne n'est construite qu'au changement
+    initBox.textContent = iv > 0 ? PARTIE_C2.textes.hudInitiation.replace('{n}', String(iv)) : '';
+    initBox.style.display = iv > 0 ? '' : 'none';
+  }
+}
+
+function buildVictoireC2(over) {
+  overEcran = over;
+  overVict = el('div', 'sr-over-vict');
+  overVictL1 = el('p', 'sr-over-vict-l1', '');
+  overVictL2 = el('p', 'sr-over-vict-l2', '');
+  overVictL3 = el('p', 'sr-over-vict-l2 sr-over-vict-purge', ''); // § E6.C2b : Purge tenue (ou poursuivant détruit)
+  overVictL4 = el('p', 'sr-over-vict-l2 sr-over-vict-purge', ''); // § E6.C2b : multiplicateur de Pixelz
+  overVict.append(overVictL1, overVictL2, overVictL3, overVictL4);
+  overVict.style.display = 'none';
+  return overVict;
+}
+
+function fillVictoireC2(data) {
+  const v = data.victoire || null;
+  const T = PARTIE_C2.textes;
+  overEcran.classList.toggle('sr-over-victoire', v !== null);
+  setText(overTitre, v !== null ? T.titre : 'Hors service');
+  setText(overLabel0, v !== null ? T.cellule : 'vague atteinte');
+  overVict.style.display = v !== null ? '' : 'none';
+  if (v === null) return;
+  const ini = v === 'initiation';
+  setText(overVictL1, ini ? T.initiation : T.partie);
+  setText(overVictL2, (ini ? T.initiationDetail : T.partieDetail).replace('{n}', String(ini ? PARTIE_C2.vagues : data.wave)));
+  fillVictoireC2b(data); // § E6.C2b
+}
+//#endregion e6:C2
+
+//#region e6:C2b
+// § E6.C2b (G8) — la Purge au HUD : la pastille du temps dit « Purge » et compte les secondes tenues (le temps total de la
+// partie s'est arrêté à la victoire) ; à gauche du bloc de la vague, « Pixelz × 1,4 » (un chiffre par ligne). Chaînes
+// créées une fois (MUL_STR, en dixièmes), réécrites quand la valeur change. Écran de victoire : deux lignes de plus.
+import { PURGE_C2B, BOSS_C2B as BOSS_C2B_NOM } from './config.js';
+import { BOSS_MARIO as BOSS_MARIO_NOM } from './config.js'; // § E6.BOSS : nom du Marionnettiste sur la barre
+import { bossNomVersion } from './config.js';
+const MUL_STR = [];
+const MUL_MAX_C2B = Math.max(PURGE_C2B.mulMax, BOSS_MARIO_NOM.recompense.mulMax * BOSS_MARIO_NOM.recompense.bonusTue); // § E6.BOSS
+for (let k = 0; k <= Math.ceil(MUL_MAX_C2B * 10); k++) MUL_STR.push(PURGE_C2B.textes.hudMul.replace('{m}', (k / 10).toFixed(1).replace('.', ',')));
+const C2B_LAST = new Int32Array(3).fill(-1); // [0] Purge affichée (0 / 1), [1] secondes, [2] dixièmes
+
+/** Pastilles pendant la Purge ; rend true si la Purge est affichée (majHudC2 ne fait alors rien d'autre). */
+function majHudC2b() {
+  const P2 = ctx.purge;
+  const on = P2 && P2.active() ? 1 : 0;
+  if (on !== C2B_LAST[0]) {
+    C2B_LAST[0] = on;
+    C2B_LAST[1] = -1;
+    C2B_LAST[2] = -1;
+    tempsLab.textContent = on ? (P2.estBoss() ? BOSS_MARIO_NOM.textes.hud : PURGE_C2B.textes.hud) : PARTIE_C2.textes.hud; // § E6.BOSS : « Survie »
+    if (!on) {
+      C2_LAST[0] = -1; // le temps total et l'Initiation sont réécrits par majHudC2
+      C2_LAST[1] = -1;
+    }
+    initBox.style.display = on ? '' : 'none';
+  }
+  if (!on) return false;
+  let t = P2.secondesTenues();
+  if (t > TEMPS_MAX) t = TEMPS_MAX;
+  if (t !== C2B_LAST[1]) {
+    C2B_LAST[1] = t;
+    tempsNum.textContent = TEMPS_STR[t];
+  }
+  let d = P2.dixiemes();
+  if (d >= MUL_STR.length) d = MUL_STR.length - 1;
+  if (d !== C2B_LAST[2]) {
+    C2B_LAST[2] = d;
+    initBox.textContent = MUL_STR[d];
+  }
+  return true;
+}
+
+function fillVictoireC2b(data) {
+  const R = data.purge || null;
+  overVictL3.style.display = R ? '' : 'none';
+  overVictL4.style.display = R ? '' : 'none';
+  if (!R) return;
+  const T = PURGE_C2B.textes;
+  const TB = R.boss ? BOSS_MARIO_NOM.textes : null; // § E6.BOSS : le Marionnettiste était la Purge
+  setText(overVictL3, R.fin === 'tuee' ? (TB ? TB.ecranTue : T.ecranTuee) : (TB ? TB.ecranTemps : T.ecranTemps).replace('{t}', TEMPS_STR[R.secondes > TEMPS_MAX ? TEMPS_MAX : R.secondes]));
+  setText(overVictL4, T.ecranMul.replace('{m}', R.mul.toFixed(1).replace('.', ',')));
+}
+//#endregion e6:C2b
+
+//#region e6:HUD7
+// § E6.HUD7 (ARCHITECTURE.md) — HUD en partie validé par Femz le 29/11 (docs/refonte/hud-valide : hud6.html v=7 et
+// v=bm0, captures hud6-7.png et hud7-boss-module-0.png). La PRÉSENTATION change, les données et leurs gardes restent :
+//   - onglet en haut au centre : fragments (losange cyan), temps de la partie en gros, « VAGUE n / 30 · 0:58 » (temps
+//     restant de la vague ; « · BOSS » en rouge tant qu'un boss vit), robots tués ;
+//   - barre d'action en bas au centre (.sr-hud-bottom) : médaillon de l'agent (sa tête, cadrage HUD_V7.portrait), PV
+//     dans une barre rouge, les 6 cases d'armes (numéros 1-6, niveau, ★ évoluée, MAX), filet, Ascension (3 lignes),
+//     médaillon « NIV. » avec l'XP en anneau ; passifs au-dessus à gauche, bonus à durée au-dessus à droite ;
+//   - bloc du boss en haut à gauche (.sr-boss) : tête pixel dans un anneau de vie, « BOSS », nom, barre et PV chiffrés,
+//     crans de phase, losanges et « PHASE n / N ».
+// Les anciens nœuds lus par les tests restent dans le document (pastilles .sr-hud-top, barre .sr-xp : cachées par le CSS)
+// et continuent d'être écrits par update. Ce bloc ne fait que des écritures sur CHANGEMENT de valeur affichée, avec des
+// chaînes préparées (aucune allocation par image) ; le texte des PV du boss au plus HUD_V7.bossPvHz fois par seconde.
+import { HUD_V7 } from './config.js';
+const V7 = CARTE && HUD_V7.actif;
+const V7T = HUD_V7.textes;
+const SVG_V7 = 'http://www.w3.org/2000/svg';
+// « 284 » → « 284 », milliers : « 1 » + « 284 » (deux nœuds texte : aucune chaîne construite quand le compteur change)
+const PAD3 = [];
+for (let k = 0; k < 1000; k++) PAD3.push(' ' + (k < 10 ? '00' : k < 100 ? '0' : '') + k);
+// anneaux : longueur des cercles (r = 74 px pour l'XP dans 176, r = 66 px pour le boss dans 152)
+const XP_L = 2 * Math.PI * 74;
+const BOSS_L = 2 * Math.PI * 66;
+const XP_DASH = [];
+for (let k = 0; k <= XP_Q; k++) XP_DASH.push(((XP_L * k) / XP_Q).toFixed(2) + ' ' + XP_L.toFixed(2));
+const BOSS_DASH = [];
+for (let k = 0; k <= BOSS_Q; k++) BOSS_DASH.push(((BOSS_L * k) / BOSS_Q).toFixed(2) + ' ' + BOSS_L.toFixed(2));
+const CLS_V7_CHRONO = ['sr-v7-chrono', 'sr-v7-chrono sr-v7-alerte'];
+const CLS_V7_PV = ['sr-v7-pv', 'sr-v7-pv sr-v7-bas'];
+const CLS_V7_PIP = ['sr-v7-pip', 'sr-v7-pip sr-v7-on', 'sr-v7-pip sr-v7-cache'];
+const V7_TOUCHE = ['sr-v7-touche-a', 'sr-v7-touche-b'];
+const V7_SOIN = ['sr-v7-soin-a', 'sr-v7-soin-b'];
+// dernières valeurs écrites
+const V7L = new Int32Array(24).fill(-1);
+const V_FRAG = 0, V_KILLS = 1, V_WAVE = 2, V_TOT = 3, V_CLOCK = 4, V_CST = 5, V_BOSSV = 6, V_HP = 7, V_MAXHP = 8, V_HPBAR = 9;
+const V_LOW = 10, V_XP = 11, V_LEVEL = 12, V_BOSS = 13, V_BHP = 14, V_BMAX = 15, V_PHASE = 16, V_AGENT = 17, V_PURGE = 18, V_INIT = 19;
+const V7_T = new Float64Array(1); // [0] secondes depuis la dernière écriture des PV du boss
+let v7 = null; // nœuds du HUD v7
+// § E6.BOSS : portrait pixel de chaque boss dans l'anneau de vie (chaînes créées une fois)
+const V7_TETE_BASE = 'url(' + HUD_V7.bossTete + '), radial-gradient(circle, #3a1216, #12070a 70%)';
+const V7_TETE_MARIO = 'url(' + BOSS_MARIO_NOM.tete + '), radial-gradient(circle, #3a1216, #12070a 70%)';
+let v7Skin = '';
+let v7SoinVu = -1;
+let v7Flip = 0;
+let v7FlipSoin = 0;
+
+function v7Nombre(cls) {
+  const n = el('div', cls);
+  const a = document.createTextNode('');
+  const b = document.createTextNode('0');
+  n.append(a, b);
+  return { n, a, b };
+}
+/** Écrit v dans deux nœuds texte « milliers » + « reste » (entiers ≥ 0 ; au-delà de 999 999 : une chaîne au changement). */
+function v7Milliers(t, v) {
+  if (v < 1000) {
+    if (t.a.nodeValue !== '') t.a.nodeValue = '';
+    t.b.nodeValue = INT[v];
+    return;
+  }
+  const m = Math.floor(v / 1000);
+  t.a.nodeValue = m < INT.length ? INT[m] : String(m);
+  t.b.nodeValue = PAD3[v - m * 1000];
+}
+function v7Cercle(parent, taille, r, w, fond, couleur) {
+  const s = document.createElementNS(SVG_V7, 'svg');
+  s.setAttribute('viewBox', '0 0 ' + taille + ' ' + taille);
+  s.setAttribute('aria-hidden', 'true');
+  const c = taille / 2;
+  const mk = (stroke, sw) => {
+    const k = document.createElementNS(SVG_V7, 'circle');
+    k.setAttribute('cx', c);
+    k.setAttribute('cy', c);
+    k.setAttribute('r', r);
+    k.setAttribute('fill', 'none');
+    k.setAttribute('stroke', stroke);
+    k.setAttribute('stroke-width', sw);
+    k.setAttribute('transform', 'rotate(-90 ' + c + ' ' + c + ')');
+    s.appendChild(k);
+    return k;
+  };
+  mk(fond, w);
+  const halo = couleur === '#ff4b5c' ? mk('rgba(255, 75, 92, 0.35)', w + 6) : null; // lueur sans filter (contrat de l'UI)
+  const arc = mk(couleur, w);
+  arc.setAttribute('stroke-dasharray', '0 ' + (2 * Math.PI * r).toFixed(2));
+  if (halo) halo.setAttribute('stroke-dasharray', '0 ' + (2 * Math.PI * r).toFixed(2));
+  parent.appendChild(s);
+  return { arc, halo };
+}
+
+/** Construit le HUD v7 avec les nœuds déjà créés (buildHud, buildEffects, buildToast) ; une fois, à l'init. */
+function buildHudV7() {
+  if (!V7 || hud === null) return;
+  hud.classList.add('sr-hud-v7');
+  const fleches = hud.querySelector('.sr-arrows'); // dernière couche : tout le reste se pose dessous
+  const poser = (n) => hud.insertBefore(n, fleches);
+  v7 = {};
+
+  // ----- onglet du haut -----
+  const onglet = el('div', 'sr-v7-onglet');
+  const g = el('div', 'sr-v7-cote sr-v7-g');
+  g.dataset.x7 = 'f'; // § E5.X7 : la bulle des fragments
+  const tg = el('div', 'sr-v7-txt');
+  v7.frag = v7Nombre('sr-v7-n sr-v7-cyan');
+  tg.append(v7.frag.n, el('div', 'sr-v7-l', V7T.fragments));
+  g.append(el('i', 'sr-v7-losange'), tg);
+  const mil = el('div', 'sr-v7-milieu');
+  tempsBox.classList.add('sr-v7-t'); // temps total de la partie (§ E6.C2) : le gros chiffre
+  const s = el('div', 'sr-v7-s');
+  v7.vague = document.createTextNode('');
+  v7.vagueN = document.createTextNode('');
+  v7.chrono = el('span', CLS_V7_CHRONO[0], '');
+  v7.boss = el('span', 'sr-v7-boss', V7T.boss);
+  v7.boss.style.display = 'none';
+  s.append(document.createTextNode(V7T.vague), v7.vague, document.createTextNode(V7T.sur), v7.vagueN, document.createTextNode(V7T.point), v7.chrono, v7.boss);
+  mil.append(tempsBox, s);
+  const d = el('div', 'sr-v7-cote sr-v7-d');
+  const td = el('div', 'sr-v7-txt');
+  v7.kills = v7Nombre('sr-v7-n');
+  td.append(v7.kills.n, el('div', 'sr-v7-l', V7T.tues));
+  const robot = el('img', 'sr-v7-robot');
+  robot.src = HUD_V7.robot;
+  robot.alt = '';
+  d.append(td, robot);
+  onglet.append(g, mil, d);
+  v7.onglet = onglet;
+  poser(onglet);
+  poser(initBox); // Initiation / Purge : une étiquette à gauche de l'onglet
+
+  // ----- barre d'action -----
+  const bas = hud.querySelector('.sr-hud-bottom');
+  const weaponBox = bas.querySelector('.sr-weapons');
+  const itemBox = bas.querySelector('.sr-items');
+  const haut = el('div', 'sr-v7-haut');
+  haut.appendChild(itemBox);
+  // § E6.HUD7 « d3 » (Femz, 29/11) : bonus à durée en pilules sous l'onglet du haut ; touches A / E / R + dash à droite
+  if (effectsBox !== null) poser(effectsBox);
+  const touches = el('div', 'sr-v7-touches');
+  for (const t of HUD_V7.touches) {
+    const k = el('div', 'sr-v7-touche sr-v7-vide');
+    k.append(el('span', 'sr-v7-tl', t.touche), el('span', 'sr-v7-tv', t.vide));
+    touches.appendChild(k);
+  }
+  const dk = el('div', 'sr-v7-touche sr-v7-dash');
+  const di = document.createElement('img');
+  di.src = HUD_V7.dash.icone;
+  di.alt = '';
+  dk.append(el('span', 'sr-v7-tl', HUD_V7.dash.touche), di, el('div', 'sr-v7-cd'));
+  touches.appendChild(dk);
+  haut.appendChild(touches);
+  v7.dash = dk;
+  const corps = el('div', 'sr-v7-corps ' + DESIGN.deco.apres); // § E6.DESIGN : l'ombre portée de la pilule (::after) est un halo déclaré
+  // médaillon gauche : la tête de l'agent
+  // § E6.DESIGN : le médaillon a un filet sombre et une ombre portée (box-shadow) qui débordent par dessin : déclarés
+  const mg = el('div', 'sr-v7-medaille sr-v7-mg ' + DESIGN.deco.ombre);
+  v7.tete = el('div', 'sr-v7-tete');
+  mg.appendChild(v7.tete);
+  // PV
+  const pv = el('div', CLS_V7_PV[0]);
+  v7.pvFill = el('i', 'sr-v7-pv-fill');
+  v7.pvFlash = el('i', 'sr-v7-pv-flash');
+  v7.pvSoin = el('i', 'sr-v7-pv-soin');
+  v7.pvSoin.style.animationDuration = RETOURS_GUIDE.soin.barre.secondes + 's';
+  const pvTxt = el('span', 'sr-v7-pv-txt');
+  v7.hp = document.createTextNode('0');
+  v7.hpMax = document.createTextNode('0');
+  pvTxt.append(v7.hp, document.createTextNode(V7T.sur), v7.hpMax, document.createTextNode(V7T.pv));
+  pv.append(v7.pvFill, v7.pvSoin, v7.pvFlash, pvTxt);
+  v7.pv = pv;
+  // cases d'armes : numéro 1-6 en haut à gauche (statique)
+  for (let k = 0; k < weaponSlots.length; k++) weaponSlots[k].slot.appendChild(el('span', 'sr-v7-num', INT[k + 1]));
+  const asc = hud.querySelector('.sr-asc');
+  ascHud.v7Mode(el); // § E6.HUD7 : trois lignes
+  // médaillon droit : niveau et XP en anneau
+  const md = el('div', 'sr-v7-medaille sr-v7-md ' + DESIGN.deco.ombre);
+  v7.xp = v7Cercle(md, 176, 74, 10, 'rgba(233, 240, 236, 0.12)', '#74e09a').arc;
+  const niv = el('div', 'sr-v7-niv');
+  v7.niv = el('div', 'sr-v7-niv-n', '1');
+  niv.append(el('div', 'sr-v7-niv-l', V7T.niv), v7.niv);
+  md.appendChild(niv);
+  corps.append(mg, pv, weaponBox, el('div', 'sr-v7-sep'));
+  if (asc) corps.appendChild(asc);
+  corps.appendChild(md);
+  bas.replaceChildren(haut, corps);
+  bas.classList.add('sr-v7-barre');
+
+  // ----- bloc du boss -----
+  const medb = el('div', 'sr-v7-medb');
+  const anneau = v7Cercle(medb, 152, 66, 9, 'rgba(255, 75, 92, 0.16)', '#ff4b5c');
+  v7.bossArc = anneau.arc;
+  v7.bossHalo = anneau.halo;
+  const bt = el('div', 'sr-v7-bt');
+  bt.style.backgroundImage = V7_TETE_BASE;
+  v7.bt = bt; // § E6.BOSS : portrait changé à l'apparition d'un boss (le Marionnettiste a le sien)
+  medb.appendChild(bt);
+  const info = el('div', 'sr-v7-binfo');
+  const bossId = bossBox.querySelector('.sr-boss-name');
+  const bossBar = bossBox.querySelector('.sr-boss-bar');
+  const tag = bossBox.querySelector('.sr-boss-tag');
+  v7.perte = el('div', 'sr-v7-perte'); // part perdue récemment : suit la barre avec un retard (transition CSS)
+  bossBar.insertBefore(v7.perte, bossFill);
+  const bpv = el('span', 'sr-v7-bpv');
+  v7.bHp = { a: document.createTextNode(''), b: document.createTextNode('0') };
+  v7.bMax = { a: document.createTextNode(''), b: document.createTextNode('0') };
+  bpv.append(v7.bHp.a, v7.bHp.b, document.createTextNode(V7T.sur), v7.bMax.a, v7.bMax.b);
+  bossBar.appendChild(bpv);
+  const pips = el('div', 'sr-v7-pips');
+  v7.pips = [];
+  for (let k = 0; k < 3; k++) v7.pips.push(pips.appendChild(el('i', CLS_V7_PIP[0])));
+  v7.phase = el('span', 'sr-v7-phase', '');
+  pips.appendChild(v7.phase);
+  if (tag) pips.appendChild(tag); // « BOUCLIER » : au bout de la ligne des phases
+  info.append(bossId, bossBar, pips);
+  bossBox.replaceChildren(medb, el('div', 'sr-v7-filet'), info);
+  // les chaînes « PHASE n / N » (n ≤ N ≤ 3), préparées une fois
+  v7.phases = [];
+  for (let n = 0; n <= 3; n++) for (let N = 0; N <= 3; N++) v7.phases.push(V7T.phase + n + V7T.sur + N);
+  V7L.fill(-1);
+}
+
+/** Cadrage de la tête de l'agent (au changement d'agent ou de skin : hors combat). */
+function v7Portrait(a, skin) {
+  const A = AGENTS[a] || AGENTS[0];
+  const P = HUD_V7.portrait;
+  const c = P[A.key + '-' + skin] || P[A.key] || P.eclaireur;
+  const V = VITRINE.vignette;
+  const D = P.disque / 2;
+  const st = v7.tete.style;
+  st.backgroundImage = 'url(' + VITRINE.vignettes(A.key, skin) + ')';
+  st.backgroundSize = (V.largeur * c.echelle) / 32 + 'rem ' + (V.hauteur * c.echelle) / 32 + 'rem';
+  st.backgroundPosition = -(c.cx * c.echelle - D) / 32 + 'rem ' + -(c.cy * c.echelle - D) / 32 + 'rem';
+}
+
+/** update (chaque image, HUD visible) : écrit ce qui a changé. Arguments : valeurs déjà calculées par update. */
+function majHudV7(realDt, level, xp, wave, clock, clockState, boss) {
+  if (v7 === null) return;
+  // portrait
+  const a = run.agent | 0;
+  const skin = player && player.skinCourant ? player.skinCourant() : '';
+  if (a !== V7L[V_AGENT] || skin !== v7Skin) {
+    V7L[V_AGENT] = a;
+    v7Skin = skin;
+    v7Portrait(a, skin);
+  }
+  // onglet
+  const frag = Math.floor(run.fragments);
+  if (frag !== V7L[V_FRAG]) {
+    V7L[V_FRAG] = frag;
+    v7Milliers(v7.frag, frag > 0 ? frag : 0);
+  }
+  const kills = run.kills | 0;
+  if (kills !== V7L[V_KILLS]) {
+    V7L[V_KILLS] = kills;
+    v7Milliers(v7.kills, kills > 0 ? kills : 0);
+  }
+  if (wave !== V7L[V_WAVE]) {
+    V7L[V_WAVE] = wave;
+    v7.vague.nodeValue = intStr(wave > 0 ? wave : 0);
+  }
+  const tot = game.initiation && PARTIE_C2.initiation ? PARTIE_C2.initiation.vagues : PARTIE_C2.vagues;
+  if (tot !== V7L[V_TOT]) {
+    V7L[V_TOT] = tot;
+    v7.vagueN.nodeValue = intStr(tot);
+  }
+  if (clock !== V7L[V_CLOCK]) {
+    V7L[V_CLOCK] = clock;
+    v7.chrono.textContent = CLOCK_STR[clock];
+  }
+  // « BOSS » à la place du temps de la vague tant qu'un boss vit (ou le tient à 0:00 : prolongation)
+  const bv = boss >= 0 || clockState === 2 ? 1 : 0;
+  if (bv !== V7L[V_BOSSV]) {
+    V7L[V_BOSSV] = bv;
+    v7.chrono.style.display = bv ? 'none' : '';
+    v7.boss.style.display = bv ? '' : 'none';
+  }
+  const cst = clockState === 1 ? 1 : 0;
+  if (cst !== V7L[V_CST]) {
+    V7L[V_CST] = cst;
+    v7.chrono.className = CLS_V7_CHRONO[cst];
+  }
+  const pu = C2B_LAST[0] === 1 ? 1 : 0; // § E6.C2b : Purge affichée (libellé « Purge » devant le temps)
+  if (pu !== V7L[V_PURGE]) {
+    V7L[V_PURGE] = pu;
+    v7.onglet.classList.toggle('sr-v7-purge', pu === 1);
+  }
+  // PV
+  const hp = Math.ceil(P.hp);
+  if (hp !== V7L[V_HP]) {
+    V7L[V_HP] = hp;
+    v7.hp.nodeValue = intStr(hp > 0 ? hp : 0);
+  }
+  const maxHp = Math.round(P.maxHp);
+  if (maxHp !== V7L[V_MAXHP]) {
+    V7L[V_MAXHP] = maxHp;
+    v7.hpMax.nodeValue = intStr(maxHp > 0 ? maxHp : 0);
+  }
+  const hpBar = last[L_HPBAR];
+  if (hpBar !== V7L[V_HPBAR]) {
+    if (hpBar < V7L[V_HPBAR]) {
+      v7Flip ^= 1; // touché : éclat blanc (opacité seule)
+      v7.pvFlash.style.animationName = V7_TOUCHE[v7Flip];
+    }
+    V7L[V_HPBAR] = hpBar;
+    v7.pvFill.style.transform = SCALE_HP[hpBar >= 0 ? hpBar : 0];
+  }
+  if (SOIN_SIGNAUX[0] !== v7SoinVu) {
+    if (v7SoinVu >= 0) {
+      v7FlipSoin ^= 1;
+      v7.pvSoin.style.animationName = V7_SOIN[v7FlipSoin];
+    }
+    v7SoinVu = SOIN_SIGNAUX[0];
+  }
+  const low = last[L_LOW] === 1 ? 1 : 0;
+  if (low !== V7L[V_LOW]) {
+    V7L[V_LOW] = low;
+    v7.pv.className = CLS_V7_PV[low];
+  }
+  // niveau, XP en anneau
+  if (level !== V7L[V_LEVEL]) {
+    V7L[V_LEVEL] = level;
+    v7.niv.textContent = intStr(level);
+  }
+  if (xp !== V7L[V_XP]) {
+    V7L[V_XP] = xp;
+    v7.xp.setAttribute('stroke-dasharray', XP_DASH[xp]);
+  }
+  // boss
+  if (boss !== V7L[V_BOSS]) {
+    const q = boss > BOSS_Q ? BOSS_Q : boss;
+    if (boss >= 0) {
+      if (V7L[V_BOSS] < 0) {
+        V7_T[0] = 1e9; // PV chiffrés écrits tout de suite
+        V7L[V_PHASE] = -1;
+      }
+      v7.bossArc.setAttribute('stroke-dasharray', BOSS_DASH[q]);
+      v7.bossHalo.setAttribute('stroke-dasharray', BOSS_DASH[q]);
+      v7.perte.style.transform = SCALE_BOSS[q];
+    }
+    V7L[V_BOSS] = boss;
+  }
+  if (boss < 0) return;
+  const b = E.bossIndex;
+  V7_T[0] += realDt > 0 ? realDt : 0;
+  if (V7_T[0] >= 1 / HUD_V7.bossPvHz) {
+    V7_T[0] = 0;
+    let h = Math.ceil(E.hp[b]);
+    if (!(h > 0)) h = 0;
+    if (h !== V7L[V_BHP]) {
+      V7L[V_BHP] = h;
+      v7Milliers(v7.bHp, h);
+    }
+    const m = Math.round(E.maxHp[b]);
+    if (m !== V7L[V_BMAX]) {
+      V7L[V_BMAX] = m;
+      v7Milliers(v7.bMax, m > 0 ? m : 0);
+    }
+  }
+  // phases : N = 1 + repère de la phase 2 + seuil d'enragement ; un boss à une phase n'a ni losanges ni « PHASE »
+  const p2 = bossMod.getPhase2Percent();
+  const en = bossMod.getEnragePercent();
+  const N = 1 + (p2 > 0 && p2 < 100 ? 1 : 0) + (en > 0 && en < 100 ? 1 : 0);
+  let ph = bossMod.getPhase();
+  if (ph > N) ph = N;
+  const code = ph * 4 + N;
+  if (code !== V7L[V_PHASE]) {
+    V7L[V_PHASE] = code;
+    for (let k = 0; k < 3; k++) v7.pips[k].className = CLS_V7_PIP[N < 2 || k >= N ? 2 : k < ph ? 1 : 0];
+    v7.phase.textContent = N < 2 ? '' : v7.phases[ph * 4 + N];
+  }
+}
+
+/** Tests : état du HUD v7 (null : HUD d'avant). */
+export function hudV7Inspect() {
+  if (v7 === null) return null;
+  const txt = (n) => (n ? n.textContent : '');
+  return {
+    fragments: txt(v7.frag.n),
+    tues: txt(v7.kills.n),
+    temps: txt(tempsBox.querySelector('.sr-hud-temps-num')),
+    ligne: txt(v7.onglet.querySelector('.sr-v7-s')).replace(/\s+/g, ' ').trim(),
+    bossEnVie: v7.boss.style.display !== 'none',
+    pv: txt(v7.pv.querySelector('.sr-v7-pv-txt')),
+    niveau: txt(v7.niv),
+    xp: v7.xp.getAttribute('stroke-dasharray'),
+    portrait: v7.tete.style.backgroundImage,
+    bossPv: txt(bossBox.querySelector('.sr-v7-bpv')),
+    bossPhase: txt(v7.phase),
+    bossPips: v7.pips.map((p) => p.className),
+  };
+}
+//#endregion e6:HUD7

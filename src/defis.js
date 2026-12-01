@@ -10,6 +10,11 @@ import {
 } from './config.js';
 import { P, run } from './state.js';
 import * as meta from './meta.js';
+//#region e6:C12
+import { ASCENSION_C10, DEFI_COND_C12 as CC, RECAP_T, SUCCES_C12, UTIL_COUNT } from './config.js'; // § E6.C12 : succès de G15
+import { RAM_N } from './ramassage.js'; // bonus au sol ramassés (compteurs jamais remis à zéro : base prise au départ)
+import { DASHS } from './dash-agents.js'; // dashs partis (§ E6.C10, jamais remis à zéro : base prise au départ)
+//#endregion e6:C12
 
 let ctx = null;
 
@@ -38,11 +43,12 @@ const ARG = new Int32Array(DEFI_COUNT);
 const AGENT_REQ = new Int32Array(DEFI_COUNT);
 const FIN = new Uint8Array(DEFI_COUNT);
 const baseCumul = new Int32Array(DEFI_COUNT); // part « toutes parties » lue dans la méta au départ de la partie
+const CUMUL = new Uint8Array(DEFI_COUNT); // § E6.C12 : 1 = cumul toutes parties (KILLS_TYPE et ELITES « dans une partie » : 0)
 
 // Textes des notifications (construits une fois, § E4.0.5) : lus par ui.toastSucces
 export const toastName = [];
 export const toastReward = [];
-const summary = { killsByType, boss: 0, elites: 0, coffres: 0, fragments: 0, vagues: 0, mortCause: 0, mort: false }; // mort : § E5.X10
+const summary = { killsByType, boss: 0, elites: 0, coffres: 0, fragments: 0, vagues: 0, mortCause: 0, mort: false, victoire: false }; // mort : § E5.X10 ; victoire : § E6.C2
 
 /** Nom affiché de la récompense d'une clé ('agent:bastion' → 'Bastion'). Hors combat. */
 export function rewardName(key) {
@@ -63,6 +69,13 @@ export function rewardName(key) {
     const j = k.indexOf(':');
     return skinNom(k.slice(0, j), k.slice(j + 1));
   }
+  //#region e6:C12
+  if (SUCCES_C12.noms[key]) return SUCCES_C12.noms[key]; // outils des cartes, mécaniques, partie complète, Résurrection
+  if (kind === 'ascension') {
+    const A = ASCENSION_C10[k];
+    return 'Ascension « ' + (A ? A.nom : k) + ' »';
+  }
+  //#endregion e6:C12
   return k;
 }
 
@@ -82,6 +95,7 @@ export function init(context) {
     ARG[s] = D.arg;
     AGENT_REQ[s] = D.agent;
     FIN[s] = D.finVague ? 1 : 0;
+    CUMUL[s] = D.cumul === false && (D.cond === DEFI_COND.KILLS_TYPE || D.cond === DEFI_COND.ELITES) ? 0 : 1; // § E6.C12
     toastName[s] = D.name;
     toastReward[s] = rewardText(s);
   }
@@ -89,6 +103,8 @@ export function init(context) {
 
 /** main.resetAll (hors combat) : tout à zéro, base des cumuls relue, succès déjà réussis sautés. */
 export function reset() {
+  summary.victoire = false; // § E6.C2
+  summary.purgeMul = 1; // § E6.C2b : multiplicateur de Pixelz de la Purge (meta.finishRun)
   killsByType.fill(0);
   vuRobot.fill(0);
   vuArme.fill(0);
@@ -105,7 +121,12 @@ export function reset() {
     const c = COND[s];
     baseCumul[s] =
       c === DEFI_COND.KILLS_CUMUL ? S.kills : c === DEFI_COND.KILLS_TYPE ? S.killsByType[ARG[s]] || 0 : c === DEFI_COND.COFFRES ? S.coffres : c === DEFI_COND.ELITES ? S.elites : 0;
+    if (c === CC.TERMINAUX) baseCumul[s] = S.terminaux || 0; // § E6.C12
+    if (c === CC.VAGUES_TOTAL) baseCumul[s] = S.vagues || 0; // § E6.C12 : vagues terminées, toutes parties
+    if (c === CC.PARTIES_TOTAL) baseCumul[s] = S.parties || 0; // § E6.C12 : parties terminées avant celle-ci
+    if (CUMUL[s] === 0) baseCumul[s] = 0; // § E6.C12 : « dans une partie »
   }
+  resetC12(); // § E6.C12
   meta.beginRun();
 }
 
@@ -179,7 +200,7 @@ function value(s) {
       return ctx.weapons.owned[w] === 1 && armesEnMain() === 1 && ctx.weapons.absorbed[w] === 0 ? run.wave : 0;
     }
     default:
-      return 0;
+      return valueC12(s); // § E6.C12
   }
 }
 
@@ -209,12 +230,14 @@ export function tick(dt) {
 export function onWaveTick() {
   CNT[C_VAGUES]++; // § E4.I.2 : une vague terminée de plus
   check(true);
+  C12N[N_COUPS_VAGUE] = ctx.damage.COUPS_RECUS[0]; // § E6.C12 : la vague suivante repart sans coup reçu
 }
 
 /** Début de WAVE_CLEAR (hors combat) : succès de fin de vague (« puis survivre à la vague »), puis écriture. */
 export function onWaveClear() {
   CNT[C_VAGUES]++; // § E4.I.2 : une vague terminée de plus (la monnaie paie les vagues terminées)
   check(true);
+  C12N[N_COUPS_VAGUE] = ctx.damage.COUPS_RECUS[0]; // § E6.C12 : la vague suivante repart sans coup reçu
   flush();
 }
 
@@ -246,8 +269,27 @@ export function finishRun(mortCause = 0) {
   summary.coffres = coffresOuverts();
   summary.fragments = FRAG[0];
   summary.vagues = CNT[C_VAGUES];
+  summary.terminaux = C12N[N_TERM]; // § E6.C12 : terminaux utilisés (stats.terminaux, succès « Client régulier »)
   return meta.finishRun(run, summary);
 }
+
+//#region e6:C2
+/** § E6.C2 : fin de partie GAGNÉE (écran de victoire) — comptée comme finishRun, issue « victoire » au journal. */
+export function finishRunVictoire(purgeMul = 1) {
+  summary.victoire = true;
+  if (!meta.isRunCounted()) {
+    // § E6.C12 : succès de victoire (Initiation, partie complète) — testés ici, avant l'écriture de la fin de partie
+    C12N[N_VICT] = ctx.game && ctx.game.initiation ? 1 : 2;
+    check(true);
+  }
+  summary.purgeMul = purgeMul > 1 ? purgeMul : 1; // § E6.C2b : la Purge (G8) multiplie les Pixelz de la partie
+  return finishRun();
+}
+/** § E6.C2b : la Purge commence après la victoire — une partie quittée pendant la Purge reste une victoire (sans multiplicateur). */
+export function victoireAvantPurge() {
+  summary.victoire = true;
+}
+//#endregion e6:C2
 
 /** Progression chiffrée du succès s pour le hub : { valeur, seuil, fait } (hors combat). */
 export function progress(s, out = {}) {
@@ -311,7 +353,7 @@ export function debugForce(s) {
       for (let k = 0; k < EVOLUTIONS.length && meta.evolutionCount() < n; k++) meta.discover('evolutions', k);
       break;
     default:
-      return false;
+      if (!debugForceC12(s, n)) return false; // § E6.C12
   }
   return value(s) >= n;
 }
@@ -335,5 +377,155 @@ export function inspect(out = {}) {
   for (let s = 0; s < DEFI_COUNT; s++) out.values.push(value(s));
   out.toastName = toastName.slice();
   out.toastReward = toastReward.slice();
+  out.c12 = { bonusSol: bonusSolPartie(), dashs: (DASHS[0] - C12N[N_DASHS]) | 0, terminaux: C12N[N_TERM], victoire: C12N[N_VICT], coupsVague: (ctx.damage.COUPS_RECUS[0] - C12N[N_COUPS_VAGUE]) | 0 };
   return out;
 }
+
+//#region e6:C12
+// =====================================================================================================================
+// § E6.C12 (docs/refonte-vs.md G15) : conditions ajoutées (DEFI_COND_C12), compteurs de la partie dans un tableau typé
+// (aucune allocation). Les compteurs « depuis le chargement » (bonus au sol de ramassage.js, dashs de dash-agents.js)
+// sont lus par différence avec leur valeur au départ de la partie.
+// =====================================================================================================================
+const C12N = new Int32Array(5);
+const N_BONUS0 = 0; // bonus au sol ramassés depuis le chargement, au départ de la partie
+const N_DASHS = 1; // dashs depuis le chargement, au départ de la partie
+const N_TERM = 2; // terminaux utilisés dans la partie
+const N_VICT = 3; // 0 : pas d'écran de victoire ; 1 : Initiation gagnée ; 2 : partie complète gagnée
+const N_COUPS_VAGUE = 4; // coups reçus (damage.COUPS_RECUS) au début de la vague en cours
+
+function bonusSolTotal() {
+  let n = 0;
+  for (let k = 0; k < UTIL_COUNT; k++) n += RAM_N[RECAP_T.UTIL0 + k];
+  return n;
+}
+function bonusSolPartie() {
+  return bonusSolTotal() - C12N[N_BONUS0];
+}
+/** Niveau écrit (§ E6.C4) de la meilleure arme tenue. */
+function armeNiveauMax() {
+  let m = 0;
+  for (let w = 0; w < WEAPON_COUNT; w++) {
+    if (ctx.weapons.owned[w] === 0) continue;
+    const l = ctx.weapons.getNiveauEcrit(w);
+    if (l > m) m = l;
+  }
+  return m;
+}
+/** Niveau du passif le plus monté (objet, objet né d'une fusion ou bonus de la rangée). */
+function passifNiveauMax() {
+  const it = ctx.items;
+  let m = 0;
+  for (let k = 0, n = it.getSlotCount(); k < n; k++) {
+    const l = it.slotStacks(k);
+    if (l > m) m = l;
+  }
+  return m;
+}
+
+/** defis.reset : bases des compteurs de la partie. */
+function resetC12() {
+  C12N[N_BONUS0] = bonusSolTotal();
+  C12N[N_DASHS] = DASHS[0] | 0;
+  C12N[N_TERM] = 0;
+  C12N[N_VICT] = 0;
+  C12N[N_COUPS_VAGUE] = ctx !== null ? ctx.damage.COUPS_RECUS[0] : 0;
+}
+
+/** Valeur entière des conditions de C12 (value, branche par défaut). */
+function valueC12(s) {
+  switch (COND[s]) {
+    case CC.TEMPS:
+      return run.time | 0;
+    case CC.NIVEAU:
+      return run.level;
+    case CC.BONUS_SOL:
+      return bonusSolPartie();
+    case CC.ARME_NIVEAU:
+      return armeNiveauMax();
+    case CC.PASSIFS:
+      return ctx.items.getSlotCount();
+    case CC.PASSIF_NIVEAU:
+      return passifNiveauMax();
+    case CC.SANS_COUP:
+      return run.wave >= ARG[s] && ctx.damage.COUPS_RECUS[0] === C12N[N_COUPS_VAGUE] >>> 0 ? 1 : 0;
+    case CC.TERMINAUX:
+      return baseCumul[s] + C12N[N_TERM];
+    case CC.VICTOIRE:
+      return C12N[N_VICT] === ARG[s] ? 1 : 0;
+    case CC.DASHS:
+      return (DASHS[0] - C12N[N_DASHS]) | 0;
+    case CC.VAGUES_TOTAL:
+      return baseCumul[s] + CNT[C_VAGUES];
+    case CC.PARTIES_TOTAL:
+      return baseCumul[s];
+    default:
+      return 0;
+  }
+}
+
+/** main.ouvrirTerminal (hors combat : le décryptage s'ouvre) : un terminal utilisé de plus. */
+export function onTerminal() {
+  C12N[N_TERM]++;
+}
+
+/** Tests (__game.metaForce) : compteurs de C12 qui rendent la condition du succès s vraie. false : impossible. */
+function debugForceC12(s, n) {
+  switch (COND[s]) {
+    case CC.TEMPS:
+      if (run.time < n) run.time = n;
+      return true;
+    case CC.NIVEAU:
+      if (run.level < n) ctx.progression.debugAddLevels(n - run.level);
+      return true;
+    case CC.BONUS_SOL:
+      C12N[N_BONUS0] = bonusSolTotal() - n;
+      return true;
+    case CC.ARME_NIVEAU:
+      for (let w = 0; w < WEAPON_COUNT; w++) {
+        if (ctx.weapons.owned[w] === 1) {
+          ctx.weapons.debugSetNiveauEcrit(w, n);
+          break;
+        }
+      }
+      return true;
+    case CC.PASSIFS:
+      for (let i = 0; i < ITEM_COUNT && ctx.items.getSlotCount() < n; i++) if (ctx.items.getStacks(i) === 0 && ITEMS[i].retire !== true) ctx.items.add(i, 1);
+      return true;
+    case CC.PASSIF_NIVEAU:
+      for (let i = 0; i < ITEM_COUNT; i++) {
+        if (ITEMS[i].retire === true) continue;
+        if (ctx.items.getStacks(i) === 0 && ctx.items.getSlotCount() >= ctx.items.slots.length) continue;
+        ctx.items.add(i, Math.max(0, n - ctx.items.getStacks(i)));
+        if (ctx.items.getStacks(i) >= n) break;
+      }
+      return true;
+    case CC.SANS_COUP:
+      if (run.wave < ARG[s]) run.wave = ARG[s];
+      C12N[N_COUPS_VAGUE] = ctx.damage.COUPS_RECUS[0];
+      return true;
+    case CC.TERMINAUX:
+      C12N[N_TERM] = Math.max(C12N[N_TERM], n - baseCumul[s]);
+      return true;
+    case CC.VICTOIRE:
+      C12N[N_VICT] = ARG[s];
+      return true;
+    case CC.DASHS:
+      C12N[N_DASHS] = (DASHS[0] - n) | 0;
+      return true;
+    case CC.VAGUES_TOTAL:
+      CNT[C_VAGUES] = Math.max(CNT[C_VAGUES], n - baseCumul[s]);
+      return true;
+    case CC.PARTIES_TOTAL:
+      baseCumul[s] = Math.max(baseCumul[s], n); // test seulement : la partie compte comme la (n + 1)e
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** Le succès s est-il un succès de C12 (actif) ? Les clés des succès d'avant ne bougent pas : index ≥ 21. */
+export function estC12(s) {
+  return SUCCES_C12.actif && s >= 0 && s < DEFI_COUNT && SUCCES_C12.liste.indexOf(DEFIS.list[s]) >= 0;
+}
+//#endregion e6:C12

@@ -3211,184 +3211,786 @@
 
 
 /* =====================================================================================================================
-   ÉCRAN AGENTS (tâche 5, 22/11 ; maquette docs/maquettes-ecran-agents/grille-B2.png, mesurée à 2560 × 1440 où 1 rem =
-   32 px) : pleine page sur le fond peint (OPAQUE : la scène du titre ou du Noyau n'est pas rendue derrière), titre
-   « Agents », trois cartes 520 × 740 précalculées + leur bandeau (rôle, nom, arme, « N skins » ; verrouillé : condition
-   et progression), « Retour » à gauche, « Jouer · <agent> » en blanc à droite. Un seul élément jaune : le focus (cadre de
-   la carte visée, ou le libellé du bouton visé). Aucune touche affichée.
+   #region e6:U5 — ÉCRAN AGENTS EN UNE PAGE (§ E6.U5, Femz 29/11/2026 : « comme img1, des cartes de perso, tout en une
+   seule page réactive, des infos claires avec des icônes, un scroll dans la carte d'infos, “Skins” en bas »).
+   Remplace la grille (tâche 5), la fiche (tâche 6) et l'étirement entre les deux (§ E6.U4). Mise en page en rem (1 rem =
+   16 px à 1280 × 720, 32 px à 2560 × 1440 : mêmes proportions à toutes les tailles 16:9) :
+     .sr-ae-corps (grille) = [cartes des agents 17,75 rem] [centre : l'agent, la rangée « Skins » en bas] [carte d'infos
+     21 rem] ; puis le pied (« Retour », « Jouer · <agent> »). Rien ne déborde de l'écran : la colonne des cartes et la
+     carte d'infos DÉFILENT À L'INTÉRIEUR (min-height: 0, overflow-y: auto), la rangée des skins défile en largeur.
+   L'agent (toile de la vitrine, cadre « fiche » inchangé) est posé au centre de la page : la toile couvre toute la largeur
+   et 84 % de la hauteur (ses pieds tombent juste au-dessus de la rangée « Skins »). Un seul élément jaune : le focus.
+   Aucune touche affichée. Transitions : transform et opacity seulement (ui.test § H) ; aucun filter.
    ===================================================================================================================== */
 :root[data-sr-theme='carte-mere'] .sr-agents-ecran {
   padding: 2.4rem var(--pile-gauche) 0;
   overflow: hidden;
   background: #060c09;
   color: var(--pile-texte);
+  --ae-accent: #ef9628; /* accent de l'agent montré (posé par ui-agents.js) : crans des barres */
 }
 
-/* couche 0 de la parallaxe : le fond peint, adouci et assombri D'AVANCE (fond-agents-grille.webp, 640 × 360 : un filtre
-   blur() sur l'image 2560 × 1440 coûtait une image de 170 à 320 ms à l'ouverture) ; plus grand que l'écran : son
-   glissement ne découvre aucun bord */
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-fond {
+/* décor 3D des menus (§ E6.U1) rendu dans le canvas du jeu, SOUS l'écran : l'écran est transparent ; sans lui, le fond
+   peint de la fiche (VITRINE.fonds.agents, posé par ui-agents.js) */
+:root[data-sr-decor3d][data-sr-theme='carte-mere'] .sr-agents-ecran {
+  background: transparent;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-fond,
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-voile,
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-toile {
   position: absolute;
-  inset: -1.5rem;
-  z-index: 0;
-  background: center / cover no-repeat #060c09;
+  left: 0;
+  top: 0;
+  width: 100%;
   pointer-events: none;
 }
 
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran > :not(.sr-ae-fond) {
-  position: relative;
-  z-index: 1;
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-fond,
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-voile {
+  height: 100%;
 }
 
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-tete h2 {
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-fond {
+  background: center / cover no-repeat #060c09;
+}
+
+:root[data-sr-decor3d][data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-fond {
+  background: none;
+}
+
+/* voiles de lisibilité (sous l'agent) : le titre en haut à gauche, la rangée des skins et le pied en bas — le décor 3D
+   est clair par endroits (dessus du condensateur, § E6.U1) ; les cartes et la carte d'infos ont leur propre fond */
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-voile {
+  background:
+    linear-gradient(90deg, rgba(4, 9, 8, 0.82) 0, rgba(4, 9, 8, 0.55) 22rem, rgba(4, 9, 8, 0) 30rem),
+    linear-gradient(270deg, rgba(4, 9, 8, 0.82) 0, rgba(4, 9, 8, 0.55) 24rem, rgba(4, 9, 8, 0) 32rem),
+    linear-gradient(0deg, rgba(4, 9, 8, 0.92) 0, rgba(4, 9, 8, 0.7) 9rem, rgba(4, 9, 8, 0) 15rem),
+    linear-gradient(180deg, rgba(4, 9, 8, 0.6) 0, rgba(4, 9, 8, 0) 8rem);
+}
+
+/* l'agent : toile de la vitrine (le cadre « fiche » est relatif à elle) ; il apparaît en fondu à l'arrivée de son modèle */
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-toile {
+  height: 84%;
+  opacity: 1;
+  transition: opacity 0.35s ease-out;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran.sr-attente > .sr-ae-toile {
+  opacity: 0;
+  transition: none;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-agent-cadenas,
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-attente {
+  position: absolute;
+  left: 47.6%;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-agent-cadenas {
+  top: 29.7%;
+  font-size: 2.5rem;
+  color: var(--pile-doux);
+  opacity: 0.92;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-attente {
+  top: 37.3%;
+  display: none;
+  padding: 0.45rem 0.8rem;
+  background: rgba(7, 11, 10, 0.88); /* plaque : lisible sur le halo clair du sol */
+  font: 400 0.95rem/1 var(--sr-mono);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--pile-doux);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran.sr-attente > .sr-ae-attente {
+  display: block;
+  animation: sr-attente-pouls 0.8s ease-in-out infinite alternate;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran.sr-attente > .sr-ae-agent-cadenas {
+  display: none;
+}
+
+/* ----- la grille de la page : cartes | centre (agent, skins) | carte d'infos ----- */
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-corps {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 17.75rem minmax(0, 1fr) 21rem;
+  grid-template-rows: minmax(0, 1fr) auto;
+  column-gap: 1.5rem;
+  pointer-events: none; /* le centre vide laisse passer le pointeur (vitrine) ; chaque bloc le reprend */
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-corps > * {
+  pointer-events: auto;
+}
+
+/* ----- gauche : « Agents » et les cartes portrait ----- */
+:root[data-sr-theme='carte-mere'] .sr-ae-gauche {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: 1rem;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-gauche .sr-ae-titre {
+  flex: none;
+  margin: 0 0 1rem;
   font: 400 2.6rem/1 var(--sr-mono);
   letter-spacing: 0.03em;
   color: var(--pile-texte);
   text-shadow: 0 0.1rem 0.5rem rgba(0, 0, 0, 0.85);
 }
 
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-tete .sr-lead {
-  margin-top: 0.85rem;
-  font-size: 1.05rem;
-  color: var(--pile-doux);
-  text-shadow: 0 0.1rem 0.4rem rgba(0, 0, 0, 0.85);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-cartes {
+/* la COLONNE des agents (Femz 30/11, variante C, docs/refonte/propositions/u5-colonne-C.png) : une case carrée à coins
+   biseautés (look glow des cartes du jeu) avec le portrait pixel de l'agent, le rôle et le nom à côté ; ▶ et un léger
+   dégradé devant l'agent montré ; cadre jaune sur la case qui a le focus (le seul élément jaune). Au-delà de la hauteur,
+   la colonne défile à l'intérieur. */
+:root[data-sr-theme='carte-mere'] .sr-ae-cartes {
+  flex: 0 1 auto;
+  min-height: 0;
   display: flex;
-  justify-content: center;
-  gap: 1.5rem;
-  margin-top: 1.55rem;
+  flex-direction: column;
+  gap: 0.55rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 0.15rem; /* le cadre du focus n'est pas rogné (le ▶ est DANS la rangée : garde de design, confinement) */
 }
 
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-carte {
+:root[data-sr-theme='carte-mere'] .sr-ae-carte {
   -webkit-appearance: none;
   appearance: none;
   position: relative;
   display: flex;
   flex: none;
-  flex-direction: column;
-  width: 16.25rem;
+  align-items: center;
+  gap: 0.9rem;
+  min-width: 0;
   margin: 0;
-  padding: 0;
-  border: 0.09rem solid transparent;
-  background: rgba(7, 11, 10, 0.94);
+  padding: 0 0.6rem 0 1.2rem; /* la marge gauche porte le ▶ (dans la boîte de la rangée) */
+  border: 0;
+  background: #070b0a; /* opaque (garde de design : aucun panneau transparent) */
   color: var(--pile-texte);
   text-align: left;
   cursor: pointer;
   outline: none;
-  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-carte::before,
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-carte::after {
-  content: none;
-}
-
-/* le focus : le SEUL élément jaune de l'écran */
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-carte.sr-focus {
-  border-color: var(--pile-jaune);
-  box-shadow: 0 0 1.4rem rgba(244, 240, 80, 0.3);
-}
-
-/* focus sur « Retour » / « Jouer » : la carte de l'agent de « Jouer » reste repérée, en blanc discret */
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-carte.sr-vise {
-  border-color: rgba(233, 240, 236, 0.35);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-carte-img {
-  position: relative;
-  aspect-ratio: 520 / 740;
-  overflow: hidden;
-}
-
-/* l'image dépasse de sa boîte (overflow: hidden) de 0,6 rem de chaque côté : la parallaxe décale la couche 2 de
-   (20 − 12) px × échelle au plus, soit 0,5 rem ; sans cette marge, une bande du fond de carte serait découverte */
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-carte-img img {
+/* l'agent montré : ▶ devant la case et un léger dégradé sous la rangée */
+:root[data-sr-theme='carte-mere'] .sr-ae-carte::before {
+  content: '▶';
   position: absolute;
-  left: -0.6rem;
-  top: -0.6rem;
-  display: block;
-  width: calc(100% + 1.2rem);
-  height: calc(100% + 1.2rem);
-  object-fit: cover;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-cadenas {
-  position: absolute;
-  left: 50%;
+  left: 0.3rem;
   top: 50%;
-  font-size: 2.4rem;
+  font: 400 0.8rem/1 var(--sr-mono);
   color: var(--pile-texte);
-  opacity: 0.92;
-  transform: translate(-50%, -50%);
-  filter: drop-shadow(0 0.1rem 0.4rem rgba(0, 0, 0, 0.6));
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity 0.12s linear;
 }
 
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-carte-bas {
+:root[data-sr-theme='carte-mere'] .sr-ae-carte.sr-vise::before {
+  opacity: 1;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-carte.sr-vise {
+  background: linear-gradient(90deg, #171c1a, #070b0a); /* dégradé OPAQUE (garde de design : lisibilité) */
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-carte-img {
   position: relative;
-  flex: 1;
-  box-sizing: border-box;
-  min-height: 5rem;
-  padding: 0.8rem 1rem 0.8rem;
+  flex: none;
+  width: 4.5rem;
+  height: 4.5rem;
+  clip-path: polygon(0.7rem 0, 100% 0, 100% calc(100% - 0.7rem), calc(100% - 0.7rem) 100%, 0 100%, 0 0.7rem);
+  background: linear-gradient(160deg, rgba(116, 224, 154, 0.14), rgba(7, 11, 10, 0.94) 60%);
+  box-shadow: inset 0 0 0 0.09rem var(--pile-filet);
 }
 
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-role {
-  font: 400 0.85rem/1 var(--sr-mono);
+/* cadre de la case : un calque au-dessus du portrait (opacité seulement) — blanc pour l'agent montré, jaune pour le focus */
+:root[data-sr-theme='carte-mere'] .sr-ae-carte-img::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 0.15rem solid var(--pile-texte);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s linear;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-carte.sr-vise .sr-ae-carte-img::after {
+  border-color: rgba(233, 240, 236, 0.75);
+  opacity: 1;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-carte.sr-focus .sr-ae-carte-img::after {
+  border-color: var(--pile-jaune);
+  opacity: 1;
+}
+
+/* portrait pixel (toile AGENT_PAGE.portrait.px de côté) agrandi en pixels nets */
+:root[data-sr-theme='carte-mere'] .sr-ae-portrait {
+  position: absolute;
+  inset: 0.3rem;
+  width: calc(100% - 0.6rem);
+  height: calc(100% - 0.6rem);
+  image-rendering: pixelated;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-cadenas {
+  position: absolute;
+  right: 0.3rem;
+  bottom: 0.25rem;
+  font-size: 1rem;
+  color: var(--pile-doux);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-carte-bas {
+  min-width: 0;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-role {
+  font: 400 0.62rem/1 var(--sr-mono);
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--pile-vert);
+  white-space: nowrap;
 }
 
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-verrou .sr-ae-role {
+:root[data-sr-theme='carte-mere'] .sr-ae-carte.sr-verrou .sr-ae-role {
   color: var(--pile-gris);
 }
 
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-nom {
-  margin-top: 0.35rem;
-  font: 400 1.95rem/1 var(--sr-mono);
+:root[data-sr-theme='carte-mere'] .sr-ae-nom {
+  margin-top: 0.3rem;
+  font: 400 1.05rem/1 var(--sr-mono);
   letter-spacing: 0.02em;
   color: var(--pile-texte);
   white-space: nowrap;
 }
 
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-cond {
-  margin-top: 0.6rem;
-  font: 400 0.95rem/1.15 var(--sr-text);
-  color: var(--pile-texte);
+/* retour de Femz (30/11) : agent verrouillé — sa condition de déblocage, sous « Verrouillé », au survol de sa case (focus).
+   Place toujours réservée dans la rangée d'un agent verrouillé : le survol ne fait qu'apparaître le texte (opacité), rien
+   ne bouge (garde de design : un état ne déplace aucun enfant) ; aucune place sur un agent débloqué. */
+:root[data-sr-theme='carte-mere'] .sr-ae-carte-cond {
+  display: none;
+  margin-top: 0.4rem;
+  max-width: 11rem;
 }
 
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-prog {
-  margin-top: 0.3rem;
-  font: 400 0.7rem/1 var(--sr-mono);
+:root[data-sr-theme='carte-mere'] .sr-ae-carte.sr-verrou .sr-ae-carte-cond {
+  display: block;
+  opacity: 0;
+  transition: opacity 0.14s linear;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-carte.sr-verrou.sr-focus .sr-ae-carte-cond {
+  opacity: 1;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-carte-cond-kicker {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font: 400 0.55rem/1 var(--sr-mono);
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--pile-gris);
 }
 
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-skins {
+:root[data-sr-theme='carte-mere'] .sr-ae-carte-cond-kicker .sr-ic {
+  width: 0.55rem;
+  height: 0.55rem;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-carte-cond-texte {
+  margin-top: 0.3rem;
+  font: 400 0.8rem/1.25 var(--sr-text);
+  color: var(--pile-texte);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-carte-cond-prog {
+  margin-top: 0.25rem;
+  font: 400 0.55rem/1 var(--sr-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--pile-gris);
+}
+
+/* ----- bas, au centre : la rangée « Skins » (à la place de la sélection d'archétype de la référence) ----- */
+:root[data-sr-theme='carte-mere'] .sr-ae-skins {
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: center;
+  align-self: end;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  padding-bottom: 0.9rem;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-skins-tete {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.35rem 0.7rem;
+  background: rgba(7, 11, 10, 0.9); /* plaque : lisible sur le halo clair du sol et sur l'agent */
+  box-shadow: inset 0 0 0 0.09rem var(--pile-filet);
+  font: 400 0.8rem/1 var(--sr-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-skins-titre {
+  color: var(--pile-vert);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-skins-compte {
+  color: var(--pile-gris);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-vignettes {
+  display: flex;
+  gap: 0.6rem;
+  max-width: 100%;
+  margin-top: 0.35rem;
+  padding: 0.15rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-vignette {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  box-sizing: border-box;
+  width: 11.5rem;
+  height: 4.2rem;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: rgba(7, 11, 10, 0.92);
+  box-shadow: inset 0 0 0 0.09rem var(--pile-filet);
+  color: var(--pile-texte);
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-vignette::before {
+  content: none;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-vignette::after {
+  content: '';
   position: absolute;
-  top: 0.8rem;
-  right: 1rem;
-  font: 400 0.68rem/1 var(--sr-mono);
+  inset: 0;
+  border: 0.12rem solid var(--pile-texte);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s linear;
+}
+
+/* skin visé (focus ailleurs) : repéré en blanc discret ; focus : le seul élément jaune */
+:root[data-sr-theme='carte-mere'] .sr-ae-vignette.sr-vise::after {
+  border-color: rgba(233, 240, 236, 0.6);
+  opacity: 1;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-vignette.sr-focus::after {
+  border-color: var(--pile-jaune);
+  box-shadow: 0 0 0.6rem rgba(244, 240, 80, 0.35);
+  opacity: 1;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-vignette-img {
+  position: relative;
+  flex: none;
+  width: 3.8rem;
+  overflow: hidden;
+  background: rgba(233, 240, 236, 0.04);
+  border-right: 1px solid var(--pile-filet);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-vignette-img img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 30%;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-vignette-cadenas {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  font-size: 1.2rem;
+  color: var(--pile-doux);
+  transform: translate(-50%, -50%);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-vignette-bande {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 1.6rem 0 0.6rem;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-vignette-nom {
+  font: 400 0.85rem/1.05 var(--sr-mono);
+  letter-spacing: 0.02em;
+  color: var(--pile-texte);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-vignette-statut {
+  margin-top: 0.4rem;
+  font: 400 0.6rem/1 var(--sr-mono);
   letter-spacing: 0.14em;
   text-transform: uppercase;
+  color: var(--pile-gris);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-vignette.sr-choisi .sr-ae-vignette-statut {
+  color: var(--pile-vert);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-coche {
+  position: absolute;
+  right: 0.55rem;
+  top: 50%;
+  width: 0.95rem;
+  height: 0.95rem;
+  margin-top: -0.475rem;
+  fill: none;
+  stroke: var(--pile-vert);
+  stroke-width: 2;
+  shape-rendering: crispEdges;
+}
+
+/* skin visé : « Skin choisi · Standard » + sa ligne ; verrouillé : cadenas, condition */
+:root[data-sr-theme='carte-mere'] .sr-ae-detail {
+  max-width: 28rem;
+  margin-top: 0.55rem;
+  text-align: center;
+  text-shadow: 0 0.1rem 0.4rem rgba(0, 0, 0, 0.85);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-detail-tete {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-detail-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font: 400 0.7rem/1 var(--sr-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--pile-vert);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-detail-kicker.sr-verrou {
+  color: var(--pile-gris);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-detail-kicker .sr-ic {
+  width: 0.7rem;
+  height: 0.7rem;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-detail-nom {
+  font: 400 0.95rem/1 var(--sr-mono);
+  color: var(--pile-texte);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-detail-texte {
+  margin-top: 0.35rem;
+  font: 400 0.85rem/1.3 var(--sr-text);
   color: var(--pile-doux);
 }
 
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-arme {
-  position: absolute;
-  right: 0.9rem;
-  bottom: 0.75rem;
-  font-size: 2.1rem;
+:root[data-sr-theme='carte-mere'] .sr-ae-detail.sr-verrou .sr-ae-detail-texte {
+  color: var(--pile-texte); /* la condition d'un skin verrouillé se lit en premier */
 }
 
-/* pied : « Retour » en gris, « Jouer · <agent> » en blanc ; le bouton visé en jaune ; un trait fin au-dessus */
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-pied {
+/* ----- droite : la carte d'infos (cadre fixe, contenu qui défile à l'intérieur, barre de défilement visible) ----- */
+:root[data-sr-theme='carte-mere'] .sr-ae-infos {
+  position: relative;
+  grid-column: 3;
+  grid-row: 1 / 3;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin-bottom: 1rem;
+  background: rgba(7, 11, 10, 0.9);
+  box-shadow: inset 0 0 0 0.09rem var(--pile-filet);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 0.12rem solid var(--pile-jaune);
+  box-shadow: 0 0 0.9rem rgba(244, 240, 80, 0.25);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s linear;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos.sr-focus::after {
+  opacity: 1;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos-defil {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1.3rem 1.1rem 1.4rem 1.3rem;
+  outline: none;
+}
+
+/* barre de défilement TOUJOURS dessinée (classique, pas la barre flottante de macOS) : rail sombre, curseur vert */
+:root[data-sr-theme='carte-mere'] .sr-ae-infos-defil::-webkit-scrollbar {
+  width: 0.4rem;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos-defil::-webkit-scrollbar-track {
+  background: rgba(233, 240, 236, 0.07);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos-defil::-webkit-scrollbar-thumb {
+  background: rgba(116, 224, 154, 0.75);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  :root[data-sr-theme='carte-mere'] .sr-ae-infos-defil {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(116, 224, 154, 0.75) rgba(233, 240, 236, 0.07);
+  }
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos-role {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font: 400 0.85rem/1 var(--sr-mono);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--pile-vert);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos-role.sr-verrou {
+  color: var(--pile-gris);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos-role .sr-ic {
+  width: 0.8rem;
+  height: 0.8rem;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos-nom {
+  margin: 0.5rem 0 0 -0.15rem;
+  font: 400 3.1rem/1.1 var(--sr-mono); /* taille posée par ui-agents.js (AGENT_PAGE.nomRem, ramenée à la largeur) */
+  letter-spacing: 0.01em;
+  color: var(--pile-texte);
+  white-space: nowrap;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos-ligne {
+  margin-top: 0.4rem;
+  font: 400 0.85rem/1.3 var(--sr-text);
+  color: var(--pile-gris);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos .sr-ae-arme-bloc {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-top: 1.1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--pile-filet);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos .sr-ae-embleme {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 3rem;
+  height: 3rem;
+  background: #1a0b0f;
+  box-shadow: inset 0 0 0 2px var(--ae-root), inset 0 0 0.4rem rgba(255, 75, 92, 0.5);
+  clip-path: polygon(0.7rem 0, 100% 0, 100% calc(100% - 0.7rem), calc(100% - 0.7rem) 100%, 0 100%, 0 0.7rem);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos .sr-ae-embleme .sr-ic {
+  width: 2.1rem;
+  height: 2.1rem;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos .sr-ae-arme-kicker {
+  font: 400 0.65rem/1 var(--sr-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--pile-gris);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos .sr-ae-arme-ligne {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos .sr-ae-arme-nom {
+  font: 400 1.05rem/1 var(--sr-mono);
+  color: var(--pile-texte);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos .sr-ae-root {
+  padding: 0.15rem 0.35rem;
+  border: 2px solid var(--ae-root);
+  font: 400 0.62rem/1 var(--sr-mono);
+  letter-spacing: 0.12em;
+  color: var(--ae-root);
+  cursor: help;
+}
+
+/* une phrase (Mister Pixel 16) sous une étiquette ; « 1 s », « +25 % » insécables (span, § E6.U3) */
+:root[data-sr-theme='carte-mere'] .sr-ae-infos .sr-ae-bloc-texte {
+  margin-top: 0.45rem;
+  font: 400 0.88rem/1.35 var(--sr-text);
+  color: var(--pile-doux);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos .sr-ae-insec {
+  white-space: nowrap;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos .sr-ae-arme-desc {
+  margin-top: 0.6rem;
+}
+
+/* infos principales : icône | libellé … valeur / barre de crans (une valeur par ligne) */
+:root[data-sr-theme='carte-mere'] .sr-ae-stats {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--pile-filet);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-stat {
+  display: grid;
+  grid-template-columns: 1.9rem minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 0.6rem;
+  row-gap: 0.3rem;
+  align-items: center;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-stat + .sr-ae-stat {
+  margin-top: 0.8rem;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-stat-ic {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  background: rgba(116, 224, 154, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(116, 224, 154, 0.3);
+  color: var(--pile-vert);
+  font-size: 1.3rem;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-stat-lab {
+  grid-column: 2;
+  grid-row: 1;
+  font: 400 0.92rem/1 var(--sr-mono);
+  color: var(--pile-doux);
+  white-space: nowrap;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-stat-val {
+  grid-column: 3;
+  grid-row: 1;
+  font: 400 0.92rem/1 var(--sr-mono);
+  color: var(--pile-texte);
+  white-space: nowrap;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-pips {
+  grid-column: 2 / 4;
+  grid-row: 2;
+  display: flex;
+  gap: 0.2rem;
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-pip {
+  flex: 1;
+  height: 0.5rem;
+  background: rgba(233, 240, 236, 0.12);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-pip.sr-on {
+  background: var(--ae-accent);
+}
+
+/* passif, dash, Ascension : une étiquette (Determination, vert) + une phrase */
+:root[data-sr-theme='carte-mere'] .sr-ae-bloc {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--pile-filet);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-bloc-lab {
+  font: 400 0.78rem/1.2 var(--sr-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--pile-vert);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos .sr-ae-croissance {
+  color: var(--pile-texte);
+}
+
+:root[data-sr-theme='carte-mere'] .sr-ae-infos .sr-ae-asc-texte {
+  white-space: pre-line; /* un chiffre par ligne (ASCENSION_C10.textes.ficheTexte) */
+}
+
+/* ----- pied : « Retour » en gris, « Jouer · <agent> » en blanc ; le bouton visé en jaune ; un trait fin au-dessus ----- */
+:root[data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-pied {
+  position: relative;
+  z-index: 1;
+  flex: none;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-top: auto;
   padding: 1rem 0 1.5rem;
   border-top: 1px solid var(--pile-filet);
 }
@@ -3428,436 +4030,7 @@
   color: var(--pile-jaune);
 }
 
-/* =====================================================================================================================
-   ÉCRAN AGENTS — FICHE PERSO (tâche 6 ; maquettes docs/maquettes-ecran-agents/fiche-B5.png et fiche-B2-verrouille.png,
-   maquette-B5.html, mesurées à 2560 × 1440 où 1 rem = 32 px) : fond peint net (VITRINE.fonds.agents) + voiles de
-   lisibilité, l'agent en 3D (toile plein écran de la vitrine) PAR-DESSUS les voiles, skins à gauche, arme / rôle / nom /
-   passif / barres à droite. Un seul élément jaune : le focus (vignette, ou « Retour » / « Jouer » du pied). Le skin choisi
-   est coché en vert ; un skin verrouillé : silhouette + cadenas. src/ui-agents-fiche.js.
-   ===================================================================================================================== */
-:root[data-sr-theme='carte-mere'] .sr-agents-ecran > .sr-ae-fiche {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  overflow: hidden;
-  --ae-accent: #ef9628; /* accent de l'agent (posé par la fiche) : crans des barres */
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-fiche-fond {
-  position: absolute;
-  inset: 0;
-  background: center / cover no-repeat #060c09;
-  pointer-events: none;
-}
-
-/* voiles (maquette-B5.html .voile) : gauche plus sombre, droite, bas et haut — le texte est toujours sur du sombre */
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-voile {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    linear-gradient(90deg, rgba(4, 9, 8, 0.86) 0, rgba(4, 9, 8, 0.7) 17.5rem, rgba(4, 9, 8, 0.32) 25.625rem, rgba(4, 9, 8, 0) 31.875rem),
-    linear-gradient(270deg, rgba(4, 9, 8, 0.78) 0, rgba(4, 9, 8, 0.6) 20rem, rgba(4, 9, 8, 0.22) 28.125rem, rgba(4, 9, 8, 0) 33.125rem),
-    linear-gradient(0deg, rgba(4, 9, 8, 0.9) 0, rgba(4, 9, 8, 0.55) 4.6875rem, rgba(4, 9, 8, 0) 10.625rem),
-    linear-gradient(180deg, rgba(4, 9, 8, 0.62) 0, rgba(4, 9, 8, 0) 8.75rem);
-}
-
-/* l'agent : toile plein écran (le cadre « fiche » de la vitrine est relatif à elle) ; il apparaît en fondu à l'arrivée de
-   son modèle, caché pendant « Chargement » */
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-toile {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  opacity: 1;
-  transition: opacity 0.35s ease-out;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche.sr-attente .sr-ae-toile {
-  opacity: 0;
-  transition: none;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-agent-cadenas {
-  position: absolute;
-  left: 46.4%;
-  top: 35.4%;
-  font-size: 2.5rem;
-  color: var(--pile-doux);
-  opacity: 0.92;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-attente {
-  position: absolute;
-  left: 47.1%;
-  top: 44.4%;
-  display: none;
-  font: 400 0.95rem/1 var(--sr-mono);
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--pile-gris);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche.sr-attente .sr-ae-attente {
-  display: block;
-  animation: sr-attente-pouls 0.8s ease-in-out infinite alternate;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche.sr-attente .sr-ae-agent-cadenas {
-  display: none;
-}
-
-/* en-tête : « Agents / Shinobi », à la place du titre de la grille */
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-fiche-titre {
-  position: absolute;
-  left: var(--pile-gauche);
-  top: 2.4rem;
-  margin: 0;
-  font: 400 2.6rem/1 var(--sr-mono);
-  letter-spacing: 0.03em;
-  color: var(--pile-texte);
-  text-shadow: 0 0.1rem 0.5rem rgba(0, 0, 0, 0.85);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-chemin {
-  font-size: 1.6rem;
-  letter-spacing: 0.04em;
-  color: var(--pile-gris);
-}
-
-/* ----- colonne gauche : skins ----- */
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-gauche {
-  position: absolute;
-  left: var(--pile-gauche);
-  top: 9.25rem;
-  width: 18.25rem;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-skins-tete {
-  display: flex;
-  justify-content: space-between;
-  padding-bottom: 0.2rem;
-  border-bottom: 2px solid var(--pile-filet);
-  font: 400 0.95rem/1 var(--sr-mono);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-skins-titre {
-  color: var(--pile-vert);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-skins-compte {
-  color: var(--pile-gris);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-vignettes {
-  display: flex;
-  gap: 0.75rem;
-  margin-top: 0.85rem;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-vignette {
-  -webkit-appearance: none;
-  appearance: none;
-  position: relative;
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  box-sizing: border-box;
-  width: 8.75rem;
-  height: 10.3125rem;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  border: 0.125rem solid transparent;
-  background: rgba(7, 11, 16, 0.78);
-  box-shadow: inset 0 0 0 2px var(--pile-filet);
-  color: var(--pile-texte);
-  text-align: left;
-  cursor: pointer;
-  outline: none;
-  transition: border-color 0.12s, box-shadow 0.12s;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-vignette::before,
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-vignette::after {
-  content: none;
-}
-
-/* le focus : le SEUL élément jaune de la fiche */
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-vignette.sr-focus {
-  border-color: var(--pile-jaune);
-  box-shadow: 0 0 0.6rem rgba(244, 240, 80, 0.35);
-}
-
-/* skin visé, focus ailleurs (au pied) : repéré en blanc discret */
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-vignette.sr-vise:not(.sr-focus) {
-  border-color: rgba(233, 240, 236, 0.35);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-vignette-img {
-  position: relative;
-  flex: none;
-  height: 7.3rem;
-  overflow: hidden;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-vignette-img img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center bottom;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-vignette-cadenas {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  font-size: 1.5rem;
-  color: var(--pile-doux);
-  transform: translate(-50%, -50%);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-vignette-bande {
-  position: relative;
-  flex: 1;
-  padding: 0.42rem 0.6rem 0;
-  background: #0b1210;
-  border-top: 2px solid var(--pile-filet);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-vignette-nom {
-  font: 400 0.85rem/1 var(--sr-mono);
-  letter-spacing: 0.04em;
-  color: var(--pile-texte);
-  white-space: nowrap;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-vignette-statut {
-  margin-top: 0.5rem;
-  font: 400 0.62rem/1 var(--sr-mono);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--pile-gris);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-vignette.sr-choisi .sr-ae-vignette-statut {
-  color: var(--pile-vert);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-coche {
-  position: absolute;
-  right: 0.55rem;
-  top: 0.9rem;
-  width: 0.95rem;
-  height: 0.95rem;
-  fill: none;
-  stroke: var(--pile-vert);
-  stroke-width: 2;
-  shape-rendering: crispEdges;
-}
-
-/* skin visé : choisi (nom + ligne) ou verrouillé (cadenas, condition) */
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-detail {
-  margin-top: 1rem;
-  padding-top: 0.85rem;
-  border-top: 2px solid var(--pile-filet);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-detail-kicker {
-  display: flex;
-  align-items: center;
-  gap: 0.3rem;
-  font: 400 0.95rem/1 var(--sr-mono);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--pile-vert);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-detail-kicker.sr-verrou {
-  color: var(--pile-gris);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-detail-kicker .sr-ic {
-  width: 0.7rem;
-  height: 0.7rem;
-  fill: currentColor;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-detail-nom {
-  margin-top: 0.55rem;
-  font: 400 1.25rem/1 var(--sr-mono);
-  color: var(--pile-texte);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-detail-texte {
-  margin-top: 0.55rem;
-  font: 400 0.95rem/1.35 var(--sr-text);
-  color: var(--pile-doux);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-detail-kicker.sr-verrou ~ .sr-ae-detail-texte {
-  color: var(--pile-texte);
-}
-
-/* ----- colonne droite : arme de départ, rôle, nom, passif, barres ----- */
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-droite {
-  position: absolute;
-  right: var(--pile-gauche);
-  top: 9.375rem;
-  width: 22.875rem;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-arme-bloc {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-embleme {
-  position: relative;
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 4rem;
-  height: 4rem;
-  background: #1a0b0f;
-  box-shadow: inset 0 0 0 3px var(--ae-root), inset 0 0 0.5rem rgba(255, 75, 92, 0.5);
-  clip-path: polygon(0.9rem 0, 100% 0, 100% calc(100% - 0.9rem), calc(100% - 0.9rem) 100%, 0 100%, 0 0.9rem);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-embleme .sr-ic {
-  width: 2.9rem;
-  height: 2.9rem;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-arme-kicker {
-  font: 400 0.75rem/1 var(--sr-mono);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--pile-gris);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-arme-ligne {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  margin-top: 0.45rem;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-arme-nom {
-  font: 400 1.05rem/1 var(--sr-mono);
-  color: var(--pile-texte);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-root {
-  padding: 0.18rem 0.4rem;
-  border: 2px solid var(--ae-root);
-  font: 400 0.7rem/1 var(--sr-mono);
-  letter-spacing: 0.12em;
-  color: var(--ae-root);
-  cursor: help;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-fiche-role {
-  margin-top: 1.3rem;
-  font: 400 1.05rem/1 var(--sr-mono);
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--pile-vert);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-fiche-nom {
-  margin: 0.25rem 0 0 -0.25rem;
-  font: 400 4.9rem/1 var(--sr-mono);
-  letter-spacing: 0.01em;
-  color: var(--pile-texte);
-  white-space: nowrap;
-  text-shadow: 0 0.1rem 0.6rem rgba(0, 0, 0, 0.6);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-fiche-nom.sr-accent {
-  margin-top: 0.75rem;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-passif {
-  margin-top: 0.5rem;
-  padding-top: 0.95rem;
-  border-top: 2px solid var(--pile-filet);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-passif-nom {
-  font: 400 0.95rem/1 var(--sr-mono);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--pile-texte);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-passif-texte {
-  margin-top: 0.55rem;
-  font: 400 0.95rem/1.35 var(--sr-text);
-  color: var(--pile-doux);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-barres {
-  margin-top: 0.95rem;
-  padding-top: 1.1rem;
-  border-top: 2px solid var(--pile-filet);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-barre {
-  position: relative;
-  height: 1.6rem;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-barre + .sr-ae-barre {
-  margin-top: 0.775rem;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-barre-lab,
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-barre-val {
-  position: absolute;
-  top: 0;
-  font: 400 1rem/1.6rem var(--sr-mono);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-barre-lab {
-  left: 0;
-  color: var(--pile-doux);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-barre-val {
-  right: 0;
-  color: var(--pile-texte);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-pips {
-  position: absolute;
-  left: 7rem;
-  top: 0.4rem;
-  display: flex;
-  gap: 0.25rem;
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-pip {
-  width: 2.1rem;
-  height: 0.8rem;
-  background: rgba(233, 240, 236, 0.12);
-}
-
-:root[data-sr-theme='carte-mere'] .sr-ae-fiche .sr-ae-pip.sr-on {
-  background: var(--ae-accent);
-}
-
-/* ----- pied de la fiche : « en skin <porté> » sous « Jouer » ; agent verrouillé : sa condition à la place ----- */
+/* « en skin <porté> » sous « Jouer » ; agent verrouillé : sa condition à la place de « Jouer » (hors du flux) */
 :root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-pied .sr-ae-indice {
   position: absolute;
   right: 0;
@@ -3869,7 +4042,6 @@
   color: var(--pile-gris);
 }
 
-/* hors du flux (comme l'indice) : le pied garde la hauteur de celui de la grille */
 :root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-pied .sr-ae-pied-cond {
   position: absolute;
   right: 0;
@@ -3878,6 +4050,7 @@
   flex-direction: column;
   align-items: flex-end;
   gap: 0.35rem;
+  max-width: 34rem;
   text-align: right;
 }
 
@@ -3894,7 +4067,6 @@
 :root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-pied-cond-kicker .sr-ic {
   width: 0.65rem;
   height: 0.65rem;
-  fill: currentColor;
 }
 
 :root[data-sr-theme='carte-mere'] .sr-agents-ecran .sr-ae-pied-cond-texte {
@@ -3908,6 +4080,7 @@
   text-transform: uppercase;
   color: var(--pile-gris);
 }
+/* #endregion e6:U5 */
 
 /* =====================================================================================================================
    ÉCRAN TITRE PEINT (Écran Agents, tâche 7 ; src/menu/accueil.js) — calque sous #ui-root, au-dessus du canvas du jeu :
@@ -3965,6 +4138,12 @@
 
 .sr-accueil-poussiere {
   top: 0;
+}
+
+/* § E6.U1 : décor 3D des menus (src/menu/decor-titre.js) rendu dans le canvas du jeu, sous ce calque : plus de fond
+   opaque (le voile gauche, la toile de l'agent et la poussière restent) */
+.sr-accueil.sr-decor3d {
+  background: transparent;
 }
 
 /* § E5.X4 (audit F1, Femz 22/11 « go pour l'étape ») : un bilan rempli (8 vagues, 5 armes, 2 succès) faisait 1 618 px pour
@@ -4080,8 +4259,10 @@
 
 /* § E5.AQ : look pixel CRT « plein » de la vitrine (VITRINE.crt, variante à plein: true) — lignes de balayage sur le décor
    peint aussi (sous l'agent, qui porte les siennes ; jamais sur les textes). Calque fixe : rien par image. */
-:root[data-sr-vitrine-crt] .sr-accueil-fond::after,
-:root[data-sr-vitrine-crt] .sr-ae-fiche .sr-ae-fiche-fond::after {
+/* § E6.U1 (= U2 point 1) : avec le décor 3D des menus (data-sr-decor3d), le titre et la fiche reçoivent les lignes de la
+   passe finale du décor (post-menu.js, CRT du jeu) : ce calque n'est posé que sur les fonds peints (repli), jamais deux fois */
+:root[data-sr-vitrine-crt]:not([data-sr-decor3d]) .sr-accueil-fond::after,
+:root[data-sr-vitrine-crt]:not([data-sr-decor3d]) .sr-agents-ecran > .sr-ae-fond::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -4094,4 +4275,1379 @@
     rgba(0, 0, 0, 0) calc(var(--sr-vitrine-crt-p, 4px) / 2 + 0.5px),
     rgba(0, 0, 0, var(--sr-vitrine-crt-a, 0.3)) calc(var(--sr-vitrine-crt-p, 4px) + 0.5px)
   );
+}
+
+
+/* =====================================================================================================================
+   § E6.C3 — cartes de niveau de la refonte (G2) : icône du partenaire d'évolution (recette découverte) en haut à gauche,
+   face à la touche ; « Nouveau ! » dans la couleur de la carte. Pas de rareté (la barre de rang est masquée par ui.js).
+   ===================================================================================================================== */
+:root[data-sr-theme='carte-mere'] .sr-levelup .sr-card .sr-card-top > .sr-card-evo {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 2.4rem;
+  height: 2.4rem;
+  padding: 0.3rem;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--c) 60%, transparent);
+  background: color-mix(in srgb, var(--c) 12%, transparent);
+}
+:root[data-sr-theme='carte-mere'] .sr-levelup .sr-card .sr-card-top > .sr-card-evo .sr-ic {
+  width: 100%;
+  height: 100%;
+  font-size: 1.8rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-levelup .sr-card.sr-card-neuf .sr-card-stacks .sr-num {
+  color: var(--c);
+}
+
+/* § E6.C6 : la carte du marchand porte une ligne de plus (« NIVEAU a → b », offre k = 6) — six lignes au lieu de cinq.
+   Écart et hauteur minimale des lignes resserrés pour qu'elles tiennent dans la carte en 1280 × 720 avec des libellés
+   longs (ui.test, Firefox) ; en grand écran, justify-content: space-between redonne l'espace. */
+:root[data-sr-theme='carte-mere'] .sr-shop .sr-wcard > .sr-wlignes {
+  gap: 0.2rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop .sr-wcard .sr-wlignes .sr-stat {
+  min-height: 1.7rem;
+}
+
+/* #region e6:C11 — § E6.C11 (G14) : boutique permanente, catégorie « Améliorations permanentes » en tête de l'onglet
+   Déblocages. Même carte que le contenu (.sr-hub-vente : plaque biseautée et lueur de sa couleur) ; une amélioration
+   active est cyan, au rang maximum verte (sr-debloque), trop chère gris-bleu (sr-pauvre), désactivée grise. Les crans
+   disent le rang sans chiffre de plus ; deux lignes « Maintenant » / « Au rang n », un chiffre chacune. Aucune
+   animation (ni transition) : seul le clignotement du prix refusé, déjà en transform + opacity. */
+:root[data-sr-theme='carte-mere'] .sr-hub .sr-hub-vente.sr-hub-amelio-eteinte { --c: #6d7a75; }
+:root[data-sr-theme='carte-mere'] .sr-hub .sr-hub-amelio {
+  gap: 0.45rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-hub .sr-hub-amelio .sr-hub-vente-desc {
+  flex: none;
+  color: var(--pile-doux);
+}
+:root[data-sr-theme='carte-mere'] .sr-hub .sr-hub-amelio-crans {
+  display: flex;
+  gap: 0.25rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-hub .sr-hub-amelio-cran {
+  width: 1.1rem;
+  height: 0.4rem;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 70%, transparent);
+}
+:root[data-sr-theme='carte-mere'] .sr-hub .sr-hub-amelio-cran.sr-plein {
+  background: var(--c);
+  box-shadow: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hub .sr-hub-amelio-ligne {
+  font: 500 0.8125rem/1.25 var(--sr-mono, var(--sr-text));
+  color: var(--pile-texte);
+}
+:root[data-sr-theme='carte-mere'] .sr-hub .sr-hub-amelio-ligne.sr-hub-amelio-next {
+  color: var(--c);
+}
+:root[data-sr-theme='carte-mere'] .sr-hub .sr-hub-amelio .sr-hub-vente-bas {
+  margin-top: auto;
+}
+:root[data-sr-theme='carte-mere'] .sr-hub .sr-hub-amelio .sr-btn.sr-hub-amelio-off {
+  align-self: flex-start;
+  min-width: 0;
+  padding: 0.5rem 0.9rem 0.45rem; /* celui de « Réinitialiser » : plus serré, le cadre du bouton barrait le mot */
+  font-size: 0.6875rem;
+  color: var(--pile-gris);
+}
+:root[data-sr-theme='carte-mere'] .sr-hub .sr-hub-c11-pied {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+}
+/* « Tout rembourser » : la forme de « Réinitialiser la progression » (.sr-hub-reset, ui.css), sans sa classe (les tests
+   et la navigation la retrouvent par .sr-hub-reset : un seul bouton doit la porter) */
+:root[data-sr-theme='carte-mere'] .sr-hub .sr-btn.sr-hub-remb {
+  min-width: 0;
+  margin-top: 1.4rem;
+  padding: 0.5rem 0.9rem 0.45rem;
+  font-size: 0.6875rem;
+  color: var(--pile-jaune);
+}
+:root[data-sr-theme='carte-mere'] .sr-hub .sr-btn.sr-hub-remb.sr-hub-remb-arme {
+  color: #ff9a8f;
+}
+:root[data-sr-theme='carte-mere'] .sr-hub .sr-btn.sr-hub-remb.sr-sel::before {
+  box-shadow: inset 0 0 0 var(--ca-bw, 2px) var(--ca-sel, #fff6c8), 0 0 0.6rem rgba(255, 246, 200, 0.3);
+}
+:root[data-sr-theme='carte-mere'] .sr-hub .sr-btn.sr-hub-remb:disabled {
+  color: var(--pile-gris);
+  opacity: 0.6;
+}
+/* #endregion e6:C11 */
+/* § E6.C2 (G1) — temps total de la partie à droite du bloc VAGUE / CHRONO (même ligne que « VAGUE 3 », même police),
+   « INITIATION : VAGUE 10 » à gauche pendant une Initiation. Aucun fond : le texte cerné de noir du bloc. */
+.sr-hud-temps,
+.sr-hud-initiation {
+  position: absolute;
+  top: 0.85rem;
+  font: 400 0.75rem/1 var(--sr-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #a9dcb6;
+  text-shadow: 0 0 2px #000, 0 0 4px #000, 0 2px 0 #000;
+  pointer-events: none;
+}
+.sr-hud-temps {
+  left: calc(50% + 4.6rem);
+  display: flex;
+  align-items: baseline;
+  gap: 0.35em;
+}
+.sr-hud-temps .sr-hud-temps-num {
+  font: 400 0.75rem/1 var(--sr-mono);
+  letter-spacing: 0.06em;
+  color: #f3fff4;
+}
+.sr-hud-initiation {
+  right: calc(50% + 4.6rem);
+  color: #f4f050;
+}
+
+/* § E6.C2 — écran de VICTOIRE : la plaque de « Hors service » passe au vert (la couleur de ce qu'on gagne), barre de
+   titre « PROTOCOLE / VICTOIRE », deux lignes sous le titre. */
+:root[data-sr-theme='carte-mere'] .sr-gameover.sr-over-victoire > .sr-panel {
+  --c: #74e09a;
+  --edge: rgba(116, 224, 154, 0.55);
+}
+[data-sr-theme='carte-mere'] .sr-gameover.sr-over-victoire h2::before {
+  content: 'PROTOCOLE / VICTOIRE';
+  color: rgba(116, 224, 154, 0.85);
+}
+.sr-over-vict {
+  margin: 0.2rem 0 0.9rem;
+  text-align: left; /* aligné sur le titre et sur les cases */
+}
+.sr-over-vict-l1 {
+  margin: 0 0 0.35rem;
+  font: 600 1rem/1.2 var(--sr-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #74e09a;
+}
+.sr-over-vict-l2 {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: #d3e2d7;
+}
+
+/* ===== § E6.C12 (G18) : fenêtres d'une ligne par déblocage (src/ui-deblocages.js) =====================================
+   Au début de la partie qui suit un succès, en haut à gauche, à droite de la rangée des passifs : « DÉBLOQUÉ » puis
+   « Nom : ce que ça fait » sur une ligne. Même cadre FUI que la notification des succès (liseré vert, kicker jaune).
+   Entrée et sortie : transform + opacity seulement. Cachées (visibility) sous les écrans de choix, la pause, le marchand. */
+.sr-deblocages {
+  position: absolute;
+  left: 9.25rem;
+  top: 7.25rem;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45rem;
+  max-width: calc(100vw - 20rem);
+  pointer-events: none;
+}
+.sr-deblocages.sr-cache {
+  visibility: hidden;
+}
+.sr-debloc {
+  position: relative;
+  display: none;
+  flex-direction: column;
+  gap: 0.2rem;
+  max-width: 100%;
+  padding: 0.5rem 0.85rem 0.5rem;
+  isolation: isolate;
+  color: #f3fff4;
+  font: 400 0.875rem/1.2 var(--sr-mono, var(--sr-display));
+  text-shadow: 0 1px 0 #000;
+}
+.sr-debloc::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: rgba(6, 34, 16, 0.92);
+  border-radius: 0.125rem;
+  box-shadow: inset 0 0 0 0.125rem #74e09a, inset 0 0 0 0.3rem rgba(116, 224, 154, 0.1), 0 0 0 1px rgba(0, 30, 5, 0.85);
+}
+[data-sr-theme='carte-mere'] .sr-debloc::before {
+  background: var(--ca-fond-2);
+  box-shadow: inset 0 0 0 var(--ca-bw) var(--ca-bord), inset 0 0 0 0.3rem rgba(116, 224, 154, 0.1), 0 0 0 1px var(--ca-ombre);
+}
+.sr-debloc.sr-on {
+  display: flex;
+  animation: sr-debloc-entree var(--sr-debloc-fondu, 0.3s) cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.sr-debloc.sr-on.sr-sort {
+  animation: sr-debloc-sortie var(--sr-debloc-fondu, 0.3s) linear forwards;
+}
+.sr-debloc-kicker {
+  font-size: 0.75rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #f4f050;
+}
+.sr-debloc-ligne {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #a8f7c2;
+}
+.sr-debloc-nom {
+  font-weight: 400;
+  color: #fff;
+  text-shadow: 0 0 0.3rem rgba(140, 255, 170, 0.45);
+}
+@keyframes sr-debloc-entree {
+  from {
+    opacity: 0;
+    transform: translateX(-0.85rem);
+  }
+}
+@keyframes sr-debloc-sortie {
+  to {
+    opacity: 0;
+    transform: translateX(-0.85rem);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sr-debloc.sr-on,
+  .sr-debloc.sr-on.sr-sort {
+    animation: none;
+  }
+}
+/* § E6.C2b — lignes de la Purge sous les deux lignes de la victoire : temps tenu, multiplicateur de Pixelz (orange : la Purge) */
+.sr-over-vict-purge {
+  margin-top: 0.3rem;
+  color: #ffb07a;
+}
+
+/* ===== Retour de Femz du 29/11 : l'écran de fin ne déborde jamais en bas ==============================================
+   Le panneau garde la taille d'avant (tableau des armes à BILAN.lignesMax lignes, src/config.js) ; au-delà, le tableau
+   « SYSTÈME / BILAN » défile sur le côté au lieu d'étirer le panneau. Filet pour les petits écrans : le panneau est
+   plafonné à la hauteur de l'écran (marges comprises) ; seul le bilan rétrécit, ses deux blocs défilent alors. */
+.sr-gameover > .sr-panel {
+  max-height: 100%;
+  min-height: 0;
+}
+.sr-gameover > .sr-panel > * {
+  flex-shrink: 0;
+}
+.sr-gameover > .sr-panel > .sr-bilan {
+  flex-shrink: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, auto);
+}
+.sr-gameover .sr-bilan-armes {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.sr-gameover .sr-bilan-armes > .sr-bilan-liste {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.sr-gameover .sr-bilan-cycles {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ca-trait, rgba(116, 224, 154, 0.5)) transparent;
+}
+
+/* ===== Retour de Femz du 29/11 : Décryptage, l'arme se choisit au clic ===============================================
+   Le survol d'une case de l'arsenal ne change plus l'arme montrée (src/ui.js) : il ne fait que l'éclairer un peu. La case
+   choisie est ENFONCÉE (icône plus petite et plus basse, plaque assombrie) ; au clic, l'icône s'enfonce encore pendant
+   l'appui. */
+:root[data-sr-theme='carte-mere'] .sr-shop .sr-shop-case > .sr-ic {
+  transition: transform 90ms ease-out;
+}
+:root[data-sr-theme='carte-mere'] .sr-shop .sr-shop-case:hover:not(.sr-sel) {
+  box-shadow: 0 0 0.3rem color-mix(in srgb, var(--c) 45%, transparent);
+}
+:root[data-sr-theme='carte-mere'] .sr-shop .sr-shop-case.sr-sel > .sr-ic {
+  transform: translateY(0.12rem) scale(0.92);
+}
+:root[data-sr-theme='carte-mere'] .sr-shop .sr-shop-case.sr-sel::before {
+  box-shadow: inset 0 0.25rem 0.6rem rgba(0, 0, 0, 0.55), inset 0 0 0 2px var(--c);
+}
+:root[data-sr-theme='carte-mere'] .sr-shop .sr-shop-case:active > .sr-ic {
+  transform: translateY(0.2rem) scale(0.86);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-sr-theme='carte-mere'] .sr-shop .sr-shop-case > .sr-ic {
+    transition: none;
+  }
+}
+
+/* Retour de Femz du 29/11 (suite) : la barre de défilement du bilan reste VISIBLE (Chromium sur macOS masque les barres
+   « fines » tant qu'on ne défile pas : on ne voyait pas qu'il restait des armes en dessous). Barre dessinée à la main
+   dans Chromium / Electron ; Firefox garde scrollbar-width: thin. */
+@supports selector(::-webkit-scrollbar) {
+  :root[data-sr-theme='carte-mere'] .sr-gameover .sr-bilan-liste {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  :root[data-sr-theme='carte-mere'] .sr-gameover .sr-bilan-liste::-webkit-scrollbar {
+    width: 0.375rem;
+  }
+  :root[data-sr-theme='carte-mere'] .sr-gameover .sr-bilan-liste::-webkit-scrollbar-track {
+    background: rgba(116, 224, 154, 0.12);
+  }
+  :root[data-sr-theme='carte-mere'] .sr-gameover .sr-bilan-liste::-webkit-scrollbar-thumb {
+    background: rgba(116, 224, 154, 0.7);
+  }
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover .sr-bilan-liste.sr-defile {
+  padding-right: 0.5rem;
+}
+/* les icônes Pixelz du bilan ne rétrécissent jamais (une barre de défilement du bloc les écrasait en trait) */
+:root[data-sr-theme='carte-mere'] .sr-gameover .sr-bilan .sr-px {
+  flex-shrink: 0;
+}
+/* le bloc Pixelz ne défile qu'en hauteur, et seulement s'il déborde vraiment (pas de barre horizontale parasite) */
+:root[data-sr-theme='carte-mere'] .sr-gameover .sr-bilan-cycles {
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-gameover .sr-bilan-cycles::-webkit-scrollbar {
+  display: none;
+}
+/* #region e6:HUD7 =======================================================================================================
+   § E6.HUD7 — HUD en partie validé par Femz le 29/11 (docs/refonte/hud-valide/hud6.html, v=7 et v=bm0). Mesures de la
+   maquette en px à 2560 × 1440, ici en rem (1 rem = 32 px à cette taille ; le HUD suit la mise à l'échelle commune, § UI.scale).
+   Petits textes : max(…rem, 12 px), plancher de lisibilité du jeu aux petites fenêtres (à 2560 : la valeur de la maquette).
+   Polices du jeu (Determination) ; filtre pixel sur les IMAGES seulement (portraits, icônes), jamais sur l'UI ; ni
+   filter ni animation hors transform / opacity. Thème carte mère, classe sr-hud-v7 posée par ui.buildHudV7. */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 {
+  --v7-texte: #e9f0ec;
+  --v7-doux: #c9d6cf;
+  --v7-gris: #8ea69a;
+  --v7-cyan: #5ae0ff;
+  --v7-or: #ffc83d;
+  --v7-filet: #3c5247;
+}
+/* ----- ce que le HUD v7 remplace : caché, gardé dans le document (pastilles lues par les tests, écrites par update) ----- */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-top {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  opacity: 0;
+  pointer-events: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-bloc-vague,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-bloc-etat,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-carte,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-xp,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-pistes-armes {
+  display: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons[data-lab]::before {
+  content: none;
+}
+
+/* ----- onglet du haut (.onglet) ----- */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-onglet {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  padding: 0.3125rem 2.5rem 0.4375rem;
+  isolation: isolate;
+  font-family: 'Determination', var(--sr-mono);
+  font-weight: 400;
+  line-height: 1.25;
+  color: var(--v7-texte);
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+  -webkit-font-smoothing: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-cote {
+  width: 6.875rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-g {
+  justify-content: flex-end;
+  text-align: right;
+  pointer-events: auto; /* § E5.X7 : bulle des fragments */
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-d {
+  justify-content: flex-start;
+  text-align: left;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-n {
+  font-size: 1.375rem;
+  line-height: 1;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-cyan {
+  color: var(--v7-cyan);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-l {
+  margin-top: 0.125rem;
+  font-size: max(0.53125rem, 12px);
+  letter-spacing: 0.12em;
+  color: var(--v7-gris);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-losange {
+  flex: none;
+  display: block;
+  width: 0.9375rem;
+  height: 0.9375rem;
+  margin: 0 0.1875rem;
+  transform: rotate(45deg);
+  box-shadow: inset 0 0 0 0.15625rem var(--v7-cyan), 0 0 0.3125rem rgba(90, 224, 255, 0.5);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-robot {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  image-rendering: pixelated;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-milieu {
+  padding: 0 1.0625rem;
+  margin: 0 0.9375rem;
+  box-shadow: -0.0625rem 0 0 #2b3b33, 0.0625rem 0 0 #2b3b33;
+}
+/* temps de la partie (§ E6.C2, .sr-hud-temps) : le gros chiffre ; « Purge » devant pendant la Purge (§ E6.C2b) */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-temps {
+  position: static;
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 0.4rem;
+  font: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+  text-shadow: none;
+  color: var(--v7-texte);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-temps .sr-hud-temps-num {
+  font: 400 2rem/1 'Determination', var(--sr-mono);
+  letter-spacing: 0;
+  color: var(--v7-texte);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-temps-lab {
+  display: none;
+  font-size: 0.75rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #ff6b6b;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-purge .sr-hud-temps-lab {
+  display: inline;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-s {
+  font-size: 0.75rem;
+  color: var(--v7-doux);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-boss {
+  color: #ff6b6b;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-chrono.sr-v7-alerte {
+  color: #ff6b6b;
+  animation: sr-clock-blink var(--sr-clock-blink-s, 0.5s) steps(1, end) infinite;
+}
+/* le trapèze est un fond (::before) : la bulle des fragments n'est pas coupée par la forme */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-onglet::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(180deg, rgba(5, 9, 7, 0.96), rgba(12, 20, 16, 0.92));
+  box-shadow: inset 0 -0.09375rem 0 var(--v7-filet);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 1.25rem) 100%, 1.25rem 100%);
+}
+/* Initiation (« Initiation : vague 10 ») et Purge (« Pixelz × 1,4 ») : à gauche de l'onglet, à la hauteur de la ligne de
+   la vague (comme avant à gauche du bloc VAGUE / CHRONO) */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-initiation {
+  position: absolute;
+  /* § E6.BOSS : SOUS l'onglet, au centre — à gauche de l'onglet, « Pixelz × 1,4 » chevauchait le nom du Marionnettiste (le
+     bloc du boss est en haut à gauche, et le Marionnettiste est en vie pendant toute sa Purge) */
+  top: 4.6rem;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  font: 400 max(0.75rem, 12px) / 1 'Determination', var(--sr-mono);
+}
+/* la piste du palier (Décryptage, terminal) : sous l'onglet */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-palier {
+  top: 4.25rem;
+}
+/* bannière « Vague N » : sous l'onglet */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 ~ .sr-banner {
+  /* § E6.RB2 (garde de design, 01/12) : toujours sous la rangée des pilules (top 4,125rem, ≈ 1,9rem de haut : piste du
+     palier, « Initiation », bonus à durée, rappel d'anomalie), avec une marge — « Vague 1 » passait devant « Marchand
+     après la vague 4 » quand la rangée était descendue à 6,9rem (ui-u6.css, règle retirée) */
+  top: max(calc(13% + 1rem), 7.5rem);
+}
+
+/* ----- barre d'action (.v1 .barre + .v7) ----- */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-bottom {
+  position: absolute;
+  left: 50%;
+  bottom: 0.8125rem;
+  display: block;
+  transform: translateX(-50%);
+  transition: transform var(--sr-retire-s, 0.3s) cubic-bezier(0.32, 0, 0.18, 1);
+  pointer-events: none;
+}
+/* pause, écran de fin (§ E4.E.1) : la barre entière sort par le bas */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7.sr-hud-retire .sr-hud-bottom {
+  transform: translate(-50%, calc(100% + 1.5rem));
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7.sr-hud-retire .sr-weapons,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7.sr-hud-retire .sr-items {
+  transform: none;
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-bottom {
+    transition: none;
+  }
+}
+/* rangée du dessus : passifs à gauche (.haut), bonus à durée à droite */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-haut {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  margin: 0 4.6875rem -0.125rem 6.25rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items {
+  position: relative;
+  left: auto;
+  top: auto;
+  display: flex;
+  flex-direction: row;
+  gap: 0.1875rem;
+  width: max-content;
+  margin: 0;
+  padding: 0.25rem 0.3125rem 0.375rem;
+  isolation: isolate;
+}
+/* le panneau à coins coupés est un fond (::before) : la bulle d'un passif n'est pas coupée */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(180deg, #17221d, #0b120f);
+  box-shadow: inset 0 0 0 0.0625rem var(--v7-filet), inset 0 0.0625rem 0 #5d7a6a;
+  clip-path: polygon(0.4375rem 0, calc(100% - 0.4375rem) 0, 100% 0.4375rem, 100% 100%, 0 100%, 0 0.4375rem);
+  padding: 0;
+  opacity: 1;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-effects {
+  position: static;
+  margin-left: auto;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: flex-end;
+  gap: 0.3rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-corps {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.3125rem;
+  height: 5.8125rem;
+  box-sizing: border-box;
+  padding: 1.1875rem 4.6875rem 0 5.3125rem;
+  background: linear-gradient(180deg, #1c2a23 0%, #101915 55%, #0a110d 100%);
+  box-shadow: inset 0 0 0 0.09375rem var(--v7-filet), inset 0 0.09375rem 0 #6f8f7d, 0 0.3125rem 0.9375rem rgba(0, 0, 0, 0.6);
+  border-radius: 2.90625rem;
+  font-family: 'Determination', var(--sr-mono);
+  color: var(--v7-texte);
+  -webkit-font-smoothing: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-medaille {
+  position: absolute;
+  top: 50%;
+  width: 5.5rem;
+  height: 5.5rem;
+  margin-top: -2.75rem;
+  border-radius: 50%;
+  background: radial-gradient(circle, #13201a 55%, #0a110d 56%, #0a110d 64%, var(--v7-filet) 65%, #24342c 72%, #0a110d 73%);
+  box-shadow: 0 0 0 0.125rem #0a110d, 0 0.25rem 0.625rem rgba(0, 0, 0, 0.7);
+  display: grid;
+  place-items: center;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-mg {
+  left: -0.75rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-md {
+  right: -0.75rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-medaille svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+/* tête de l'agent : image pixel (cadrage par agent, HUD_V7.portrait, posé par ui.js) */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-tete {
+  width: 4rem;
+  height: 4rem;
+  border-radius: 50%;
+  background-color: #1a2a22;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-niv {
+  position: relative;
+  text-align: center;
+  line-height: 0.95;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-niv-l {
+  font-size: max(0.625rem, 12px);
+  color: var(--v7-gris);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-niv-n {
+  font-size: 2.0625rem;
+}
+/* PV (.pv7) */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-pv {
+  position: absolute;
+  left: 5.3125rem;
+  right: 4.75rem; /* maquette : 150 px — 152 : la barre s'arrête au bord du médaillon (qui la recouvrait de 2 px) */
+  top: 0.375rem;
+  height: 0.875rem;
+  background: #1a0707;
+  box-shadow: inset 0 0 0 0.0625rem #5a2020;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-pv > i {
+  position: absolute;
+  left: 0.0625rem;
+  top: 0.0625rem;
+  bottom: 0.0625rem;
+  width: calc(100% - 0.125rem);
+  transform-origin: left center;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-pv-fill {
+  background: linear-gradient(180deg, #ff8b8b, #c93434);
+  transform: scaleX(1);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-pv-flash {
+  background: #fff;
+  opacity: 0;
+  animation-duration: 0.3s;
+  animation-timing-function: linear;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-pv-soin {
+  background: #74e09a;
+  opacity: 0;
+  animation-timing-function: ease-out;
+}
+@keyframes sr-v7-touche-a { 0% { opacity: 0.55; } 100% { opacity: 0; } }
+@keyframes sr-v7-touche-b { 0% { opacity: 0.55; } 100% { opacity: 0; } }
+@keyframes sr-v7-soin-a { 0% { opacity: 0.6; } 100% { opacity: 0; } }
+@keyframes sr-v7-soin-b { 0% { opacity: 0.6; } 100% { opacity: 0; } }
+/* PV bas : le cadre de la barre bat (opacité d'un liseré) */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-pv::after {
+  content: '';
+  position: absolute;
+  inset: -0.125rem;
+  box-shadow: 0 0 0 0.0625rem #ff4b5c, 0 0 0.375rem rgba(255, 75, 92, 0.6);
+  opacity: 0;
+  pointer-events: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-pv.sr-v7-bas::after {
+  animation: sr-v7-bas 0.8s ease-in-out infinite alternate;
+}
+@keyframes sr-v7-bas { from { opacity: 0.25; } to { opacity: 1; } }
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-pv-txt {
+  position: absolute;
+  inset: 0;
+  text-align: center;
+  font-size: 0.75rem;
+  line-height: 0.875rem;
+  text-shadow: 0 0.0625rem 0 #000, 0 0 0.125rem #000;
+}
+/* cases (.c) : armes 96 px, passifs 66 px */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons {
+  position: static;
+  display: flex;
+  gap: 0.3125rem;
+  margin: 0;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items .sr-item {
+  --v7-s: 3rem;
+  position: relative;
+  flex: none;
+  width: var(--v7-s);
+  height: var(--v7-s);
+  margin: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+  color: var(--v7-texte);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items .sr-item {
+  --v7-s: 2.0625rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon::before,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items .sr-item::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 0;
+  transform: none;
+  background: rgba(6, 10, 14, 0.85);
+  box-shadow: inset 0 0 0 0.0625rem rgba(233, 240, 236, 0.22);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items .sr-item {
+  isolation: isolate;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon.sr-empty::before,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items .sr-item.sr-empty::before {
+  background: rgba(6, 10, 14, 0.5);
+  box-shadow: inset 0 0 0 0.0625rem rgba(233, 240, 236, 0.09);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon[data-v7='max']::before,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items .sr-item[data-v7='max']:not(.sr-empty)::before {
+  box-shadow: inset 0 0 0 0.09375rem var(--v7-or), 0 0 0.4375rem rgba(255, 200, 61, 0.55);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon[data-v7='evo']::before {
+  background: radial-gradient(circle, rgba(255, 200, 61, 0.35), rgba(6, 10, 14, 0.85) 70%);
+  box-shadow: inset 0 0 0 0.09375rem var(--v7-or), 0 0 0.75rem rgba(255, 200, 61, 0.9);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon .sr-ic,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items .sr-item .sr-ic {
+  position: absolute;
+  left: 0.09375rem;
+  top: 0.09375rem;
+  width: calc(var(--v7-s) - 0.1875rem);
+  height: calc(var(--v7-s) - 0.1875rem);
+  font-size: calc(var(--v7-s) - 0.1875rem);
+  margin: 0;
+}
+/* niveau (b) : en bas à droite ; ★ évoluée, MAX au max (le chiffre reste dans le nœud, lu par les tests) */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon-level,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items .sr-item-n {
+  position: absolute;
+  top: auto;
+  left: auto;
+  right: 0.125rem;
+  bottom: -0.0625rem;
+  display: block;
+  height: auto;
+  min-width: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  font: 400 calc(var(--v7-s) * 0.3) / 1 'Determination', var(--sr-mono);
+  color: var(--v7-texte);
+  text-shadow: 0 0.0625rem 0 #000, 0 0 0.125rem #000;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items .sr-item-n {
+  font-size: max(calc(var(--v7-s) * 0.3), 12px);
+}
+/* case vide : ni niveau ni jauge (le numéro de la case reste) */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon.sr-empty .sr-weapon-level,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items .sr-item.sr-empty .sr-item-n {
+  display: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items .sr-item-n::before {
+  content: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon[data-v7='max'] .sr-weapon-level,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon[data-v7='evo'] .sr-weapon-level,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items .sr-item[data-v7='max'] .sr-item-n {
+  font-size: 0;
+  color: var(--v7-or);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon[data-v7='max'] .sr-weapon-level::after,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-items .sr-item[data-v7='max'] .sr-item-n::after {
+  content: 'MAX';
+  font-size: max(calc(var(--v7-s) * 0.3), 12px);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon[data-v7='evo'] .sr-weapon-level::after {
+  content: '★';
+  font-family: 'Determination', monospace; /* la police n'a pas l'étoile : celle du repli de la maquette */
+  font-size: calc(var(--v7-s) * 0.3);
+}
+/* numéro de la case (u) : 1 à 6, en haut à gauche, même dans une case vide */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon > .sr-v7-num {
+  position: absolute;
+  left: 0.15625rem;
+  top: 0.03125rem;
+  display: block;
+  font: 400 max(calc(var(--v7-s) * 0.22), 12px) / 1.25 'Determination', var(--sr-mono);
+  color: var(--v7-gris);
+  text-shadow: 0 0.0625rem 0 #000;
+  pointer-events: none;
+}
+/* combo du Shinobi (§ E5.E.7) : les crans restent en haut de la case, calés à droite pour laisser le numéro */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-weapons .sr-weapon .sr-combo.sr-combo-on {
+  left: auto;
+  right: 0.1875rem;
+  top: 0.25rem;
+  transform: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-sep {
+  flex: none;
+  width: 0.125rem;
+  height: 3rem;
+  margin: 0 0.25rem;
+  background: var(--v7-filet);
+}
+/* Ascension : trois lignes (« ASCENSION », nom, compte) ; la barre de la jauge et la phrase sont cachées */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-asc {
+  position: static;
+  width: auto;
+  min-width: 4.6875rem;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  font: 400 0.6875rem/1.4 'Determination', var(--sr-mono);
+  color: var(--v7-gris);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-asc::before,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-asc-barre,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-asc-ligne {
+  display: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-asc-tete {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-asc-titre,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-asc-n {
+  letter-spacing: 0;
+  color: var(--v7-gris);
+  text-shadow: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-asc-nom {
+  color: var(--asc-c);
+  white-space: nowrap;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-asc.sr-asc-forme .sr-asc-n {
+  color: var(--v7-texte);
+}
+/* jauge pleine / forme : le nom bat doucement */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-asc.sr-asc-prete .sr-asc-nom,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-asc.sr-asc-forme .sr-asc-nom {
+  animation: sr-v7-bas 0.6s ease-in-out infinite alternate;
+}
+/* Ascension éteinte : son filet part avec elle */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-corps:not(:has(.sr-asc-remplit, .sr-asc-prete, .sr-asc-forme)) .sr-v7-sep {
+  display: none;
+}
+/* bulles § E5.X7 : un passif l'a AU-DESSUS (la rangée est horizontale), les fragments dessous à gauche */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-bulle-o {
+  left: 50%;
+  top: auto;
+  bottom: calc(100% + 0.5rem);
+  transform: translateX(-50%);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-bulle-f {
+  left: 0;
+  right: auto;
+  top: calc(100% + 0.5rem);
+  white-space: normal;
+  text-align: left;
+}
+
+/* ----- bloc du boss (.bloc2 : B2 en un seul bloc, même noir que l'onglet, rien ne sort du cadre) ----- */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss {
+  left: 0.625rem;
+  top: 0.625rem;
+  width: 23.75rem;
+  height: 5.5rem;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  border-radius: 2.75rem;
+  background: linear-gradient(180deg, rgba(12, 16, 15, 0.96), rgba(5, 8, 7, 0.96));
+  box-shadow: inset 0 0 0 0.0625rem #232d29, inset 0 -0.09375rem 0 #3a1418, 0 0.3125rem 0.9375rem rgba(0, 0, 0, 0.6);
+  font-family: 'Determination', var(--sr-mono);
+  color: var(--v7-texte);
+  -webkit-font-smoothing: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-medb {
+  position: absolute;
+  left: 0.375rem;
+  top: 0.375rem;
+  width: 4.75rem;
+  height: 4.75rem;
+  border-radius: 50%;
+  background: #050707;
+  box-shadow: inset 0 0 0 0.0625rem #232d29;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-medb svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-bt {
+  position: absolute;
+  inset: 0.6875rem;
+  border-radius: 50%;
+  background-position: center, center;
+  background-size: 3rem 3rem, auto;
+  background-repeat: no-repeat;
+  image-rendering: pixelated; /* 32 × 32 → 96 × 96 : 3 × 3 exact */
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-filet {
+  position: absolute;
+  left: 5.625rem;
+  top: 0.8125rem;
+  bottom: 0.8125rem;
+  width: 0.0625rem;
+  background: #232d29;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-binfo {
+  position: absolute;
+  left: 6.375rem;
+  right: 2rem;
+  top: 0.75rem;
+  text-align: left;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss-name {
+  display: block;
+  padding: 0;
+  font: inherit;
+  letter-spacing: 0;
+  color: inherit;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss-name::before {
+  content: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss-cat {
+  display: block;
+  font: 400 max(0.5625rem, 12px) / 1.25 'Determination', var(--sr-mono);
+  letter-spacing: 0.16em;
+  color: #ff8a8a;
+  opacity: 1;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss-nom {
+  display: block;
+  font: 400 1.25rem/1 'Determination', var(--sr-mono);
+  letter-spacing: 0;
+  color: #fff;
+  text-shadow: 0 0.09375rem 0 #000, 0 0 0.3125rem rgba(255, 75, 92, 0.6);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss-bar {
+  position: relative;
+  display: block;
+  flex: none;
+  height: 1.0625rem;
+  margin-top: 0.25rem;
+  overflow: visible;
+  transform: none;
+  background: #1a0607;
+  box-shadow: inset 0 0 0 0.0625rem #6a1d24;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss-fill,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-perte {
+  position: absolute;
+  left: 0.0625rem;
+  top: 0.0625rem;
+  bottom: 0.0625rem;
+  width: calc(100% - 0.125rem);
+  height: auto;
+  transform-origin: left center;
+  background: linear-gradient(180deg, #ff7a86, #c9213a);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-perte {
+  background: #ffd2d6;
+  opacity: 0.85;
+  transition: transform 0.45s ease-out 0.35s; /* la part perdue suit la barre avec un retard */
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss.sr-shielded .sr-boss-fill {
+  background: repeating-linear-gradient(-45deg, #ff7a86 0 0.3rem, rgba(201, 33, 58, 0.55) 0.3rem 0.6rem);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss.sr-shielded .sr-boss-bar {
+  box-shadow: inset 0 0 0 0.0625rem #6a1d24, 0 0 0 0.0625rem var(--cy-text, #bff7ff);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-bpv {
+  position: absolute;
+  inset: 0;
+  padding-right: 0.4375rem;
+  text-align: right;
+  font-size: 0.75rem;
+  line-height: 1.0625rem;
+  white-space: nowrap;
+  text-shadow: 0 0.0625rem 0 #000, 0 0 0.125rem #000;
+}
+/* crans de phase (.cran) : phase 2 blanc, enragement orange */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss-tick {
+  top: -0.125rem;
+  bottom: -0.125rem;
+  width: 0.125rem;
+  margin-left: -0.0625rem;
+  background: #fff;
+  box-shadow: 0 0 0 0.0625rem #000;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss-tick-enrage {
+  background: #ffb347;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-pips {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.375rem;
+  height: 0.75rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-pip {
+  display: block;
+  width: 0.5625rem;
+  height: 0.5625rem;
+  margin: 0 0.0625rem;
+  transform: rotate(45deg);
+  box-shadow: inset 0 0 0 0.09375rem #ff6b6b;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-pip.sr-v7-on {
+  background: #ff4b5c;
+  box-shadow: 0 0 0.25rem #ff4b5c;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-pip.sr-v7-cache {
+  display: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-phase {
+  margin-left: 0.3125rem;
+  font-size: max(0.625rem, 12px);
+  color: var(--v7-doux);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss-tag {
+  margin-left: auto;
+  padding: 0;
+  font: 400 max(0.5625rem, 12px) / 1 'Determination', var(--sr-mono);
+  letter-spacing: 0.16em;
+  color: var(--cy-text, #bff7ff);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-boss-tag::before {
+  content: none;
+}
+
+/* ----- plus rien en haut à droite : notification des succès et récap des ramassages en bas à droite, déblocages sous
+   le bloc du boss ----- */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-col-droite {
+  top: auto;
+  bottom: 1.25rem;
+  right: 1.15rem;
+  flex-direction: column;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-deblocages {
+  left: 0.625rem;
+  top: 6.75rem;
+}
+/* #endregion e6:HUD7 */
+
+/* ===== § E6.HUD7 « d3 » (choix de Femz du 29/11, docs/refonte/propositions/hud7-dash-bonus-3.png) =====
+   Bonus à durée : pilules sous l'onglet du haut (icône, nom à la couleur du bonus, barre qui se vide, secondes).
+   Touches : A / E / R (compétences à venir, cases vides) puis le dash (Espace), au-dessus de la barre à droite. */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-effects {
+  position: absolute;
+  left: 50%;
+  top: 4.125rem;
+  bottom: auto; /* ui.css pose bottom: 12.5rem : avec top, la boîte s'étirait et centrait les pilules à mi-écran */
+  right: auto;
+  transform: translateX(-50%);
+  margin: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4375rem;
+  pointer-events: none;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-effects .sr-effect {
+  grid-template-columns: auto auto auto;
+  column-gap: 0.375rem;
+  padding: 0.25rem 0.5rem 0.25rem 0.25rem;
+  background: linear-gradient(180deg, rgba(12, 16, 15, 0.94), rgba(5, 8, 7, 0.94));
+  box-shadow: inset 0 0 0 0.0625rem #232d29;
+  border-radius: 0.9375rem;
+  clip-path: none;
+  color: var(--sr-ef);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-effects .sr-effect .sr-ic {
+  width: 1.375rem;
+  height: 1.375rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-effects .sr-effect-name {
+  font: 400 0.75rem/1 'Determination', var(--sr-mono);
+  letter-spacing: 0.06em;
+  color: var(--sr-ef);
+  padding-bottom: 0.4375rem;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-effects .sr-effect-s {
+  font: 400 0.8125rem/1 'Determination', var(--sr-mono);
+  color: var(--v7-texte);
+  min-width: 2.6em;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-effects .sr-effect-bar {
+  left: 2.0625rem;
+  right: 3rem;
+  bottom: 0.4375rem;
+  height: 0.25rem;
+  background: #1b2420;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-touches {
+  position: relative;
+  margin-left: auto;
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.25rem 0.3125rem 0.375rem;
+  isolation: isolate;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-touches::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(180deg, #17221d, #0b120f);
+  box-shadow: inset 0 0 0 0.0625rem var(--v7-filet), inset 0 0.0625rem 0 #5d7a6a;
+  clip-path: polygon(0.4375rem 0, calc(100% - 0.4375rem) 0, 100% 0.4375rem, 100% 100%, 0 100%, 0 0.4375rem);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-touche {
+  position: relative;
+  width: 2.625rem;
+  height: 2.625rem;
+  background: rgba(6, 10, 14, 0.85);
+  box-shadow: inset 0 0 0 0.0625rem rgba(233, 240, 236, 0.22);
+  font-family: 'Determination', var(--sr-mono);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-touche.sr-v7-vide {
+  background: rgba(6, 10, 14, 0.5);
+  box-shadow: inset 0 0 0 0.0625rem rgba(233, 240, 236, 0.09);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-tl {
+  position: absolute;
+  left: 0.125rem;
+  top: 0;
+  z-index: 1;
+  font-size: max(0.5625rem, 12px);
+  line-height: 1.1;
+  color: var(--v7-gris, #9aa8a0);
+  text-shadow: 0 0.0625rem 0 #000;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-tv {
+  position: absolute;
+  inset: 0.5rem 0 0;
+  display: grid;
+  place-items: center;
+  font-size: max(0.5rem, 12px);
+  letter-spacing: 0.04em;
+  color: rgba(233, 240, 236, 0.4);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-dash {
+  box-shadow: inset 0 0 0 0.09375rem var(--cyan, #5ae0ff), 0 0 0.375rem rgba(90, 224, 255, 0.4);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-dash .sr-v7-tl {
+  color: #5ae0ff;
+  font-size: max(0.4375rem, 12px);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-dash img {
+  position: absolute;
+  inset: 0.25rem;
+  width: calc(100% - 0.5rem);
+  height: calc(100% - 0.5rem);
+  image-rendering: pixelated;
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-dash .sr-v7-cd {
+  position: absolute;
+  inset: 0.09375rem;
+  background: conic-gradient(rgba(0, 0, 0, 0) 0 var(--p, 100%), rgba(0, 0, 0, 0.66) var(--p, 100%) 100%);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-v7-dash.sr-v7-charge {
+  box-shadow: inset 0 0 0 0.09375rem #2c6f80;
+}
+
+/* ===== § E6.RB — retours B de KiroSwich (30/11), variante 2 (src/ui-retours.js) =====================================
+   Bandeau du bonus ramassé (centre bas, au-dessus de la barre d'action) : icône · NOM · éléments, barre sans chiffre.
+   Fiche d'alerte d'anomalie (à gauche) : nom, une ligne d'action, barre sans chiffre. Rappel : le nom parmi les pilules.
+   Panneaux opaques ; animations sur opacity et transform seulement. */
+.sr-rb-bandeau,
+.sr-rb-fiche {
+  position: absolute;
+  z-index: 6;
+  pointer-events: none;
+  box-sizing: border-box;
+  background: #070b10;
+  box-shadow: inset 0 0 0 0.0625rem #3c5247, inset 0.25rem 0 0 var(--rb-c);
+  color: #e9f0ec;
+  font-family: 'Determination', monospace;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.18s ease-out, transform 0.18s ease-out, visibility 0s linear 0.18s;
+}
+.sr-rb-bandeau.sr-rb-on,
+.sr-rb-fiche.sr-rb-on {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.18s ease-out, transform 0.18s ease-out, visibility 0s;
+}
+.sr-rb-bandeau *,
+.sr-rb-fiche * {
+  box-sizing: border-box;
+}
+.sr-rb-titre {
+  font: 400 1.5rem/1 'Determination', monospace;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.sr-rb-barre {
+  position: relative;
+  height: 0.25rem;
+  background: #1b2420;
+  overflow: hidden;
+}
+.sr-rb-rempli {
+  position: absolute;
+  inset: 0;
+  background: var(--rb-c);
+  transform-origin: 0 50%;
+}
+/* bandeau : centré, au-dessus de la rangée A / E / R et de la barre d'action (jamais dessus) */
+.sr-rb-bandeau {
+  left: 50%;
+  bottom: 10.5rem;
+  transform: translate(-50%, 0.5rem);
+  padding: 0.625rem 1.25rem 0.75rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.sr-rb-bandeau.sr-rb-on {
+  transform: translate(-50%, 0);
+}
+.sr-rb-rang {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  white-space: nowrap;
+}
+.sr-rb-rang > .sr-ic {
+  width: 2.25rem;
+  height: 2.25rem;
+  color: var(--rb-c);
+  flex: none;
+}
+.sr-rb-bandeau .sr-rb-titre {
+  color: #fff;
+}
+.sr-rb-sep {
+  font-size: 1.125rem;
+  color: #3c5247;
+}
+.sr-rb-el {
+  font: 400 1.125rem/1 'Determination', monospace;
+  color: var(--rb-c);
+}
+/* fiche d'alerte : à gauche, au milieu de la hauteur, hors du centre de l'action */
+.sr-rb-fiche {
+  left: 1.5rem;
+  top: 50%;
+  transform: translate(-0.75rem, -50%);
+  padding: 0.75rem 1.25rem 0.875rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.sr-rb-fiche.sr-rb-on {
+  transform: translate(0, -50%);
+}
+.sr-rb-fiche .sr-rb-haut {
+  display: flex;
+  gap: 0.625rem;
+  align-items: center;
+}
+.sr-rb-fiche .sr-rb-titre {
+  font-size: 1.25rem;
+  color: var(--rb-c);
+}
+.sr-rb-action {
+  font: 400 0.875rem/1.2 'Mister Pixel 16', 'Determination', monospace;
+  color: #fff;
+  white-space: nowrap;
+}
+.sr-rb-picto {
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 0.1875rem var(--rb-c);
+  position: relative;
+}
+.sr-rb-picto::after {
+  content: '';
+  position: absolute;
+  inset: 0.5rem;
+  border-radius: 50%;
+  background: var(--rb-c);
+}
+/* pilule du bonus qui s'allume avec le bandeau ; rappel de l'anomalie dans la même rangée */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-effects .sr-effect.sr-rb-allume {
+  box-shadow: inset 0 0 0 0.125rem var(--sr-ef), 0 0 0.75rem var(--sr-ef);
+}
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-effects .sr-effect.sr-rb-rappel {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.625rem 0.25rem 0.5rem;
+  box-shadow: inset 0 0 0 0.0625rem var(--sr-ef);
+}
+.sr-rb-rappel .sr-effect-name {
+  padding-bottom: 0 !important;
+  white-space: nowrap;
+}
+.sr-rb-rond {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 0.125rem var(--sr-ef);
+}
+/* la piste du palier et l'étiquette « Initiation : vague N » / « Pixelz × N » entrent dans la rangée des pilules
+   (ui.js § E6.RB) : une pilule ne peut plus les recouvrir */
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-effects .sr-palier,
+:root[data-sr-theme='carte-mere'] .sr-hud.sr-hud-v7 .sr-hud-effects .sr-hud-initiation {
+  position: static;
+  transform: none;
+  top: auto;
+  left: auto;
+}
+
+/* ===== § E6.RB2 — gros titres d'annonce en TEXTE PLEIN (Femz, 01/12 : « plus aucun liseré au milieu des lettres ») =====
+   La bannière (« Vague N », « BOSS », révisions, record, Purge, porteur, boss final…) dessinait son libellé en trois
+   bandes recopiées (::before / ::after / bannière ::before, clip-path) sur un libellé TRANSPARENT dont l'ombre nette
+   décalée (0 0.04em 0) restait visible : des traits sombres au milieu des lettres et des lettres doublées pendant le
+   glitch. Le libellé est maintenant rempli de sa couleur (--cy-ban), sans copie, avec une ombre portée floue et discrète
+   hors des lettres. La garde de design le vérifie (règle « titre d'annonce plein », DESIGN.annonces). */
+:root[data-sr-theme='carte-mere'] .sr-banner .sr-banner-label {
+  color: var(--cy-ban);
+  text-shadow: 0 0.06em 0.2em rgba(0, 0, 0, 0.7);
+}
+:root[data-sr-theme='carte-mere'] .sr-banner .sr-banner-label::before,
+:root[data-sr-theme='carte-mere'] .sr-banner .sr-banner-label::after,
+:root[data-sr-theme='carte-mere'] .sr-banner::before {
+  content: none;
 }

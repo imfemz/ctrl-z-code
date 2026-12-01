@@ -13,6 +13,10 @@
 import * as THREE from 'three';
 import { ARME_COULEUR_UI, BUY, PALETTE, PLAYER, SFX, SHOP, STAT_COUNT, STAT_MAX_LEVEL, WEAPON_COUNT, WEAPON_KEYS, WEAPONS, WORLD, overchargeCost, salePrice } from './config.js';
 import { P, randEvent, run } from './state.js';
+import * as shopU7 from './shop-u7.js'; // § E6.U7 : passifs et réparation au Décryptage, plus de soin gratuit
+//#region e6:C6 — imports (§ E6.C6 : le marchand vend des NIVEAUX écrits, plus des stats isolées ; survoltage verrouillé)
+import { ARMES_C4, COFFRES_C6, MARCHAND_C6, prixNiveauC6, rangC4, niveauMaxArmeR1 } from './config.js'; // § E6.R1 : niveauMaxArmeR1
+//#endregion e6:C6
 
 let ctx = null;
 let weapons = null;
@@ -82,10 +86,12 @@ let shadowDZ = 0;
 
 // Vue persistante, mise à jour sur place par getView().
 const view = { fragments: 0, nextWave: 1, sale: -1, weapons: [], soin: 0 }; // soin : § E5.X7 (H6), PV rendus à l'ouverture
+view.u7 = shopU7.vue; // § E6.U7 : passifs et réparation (shop-u7.js)
 view.slots = []; // § E2.C : identifiants des armes possédées, dans l'ordre d'obtention — l'interface n'affiche que celles-là
 
 // Étape 1 du plan addictif (§ E1.D)
-const OVERCHARGE_K = 7; // offerId = w × 8 + 7 : surcharge de l'arme w (k = 6 reste invalide)
+const OVERCHARGE_K = 7; // offerId = w × 8 + 7 : surcharge de l'arme w
+const NIVEAU_K = 6; // § E6.C6 : offerId = w × 8 + 6 : le niveau écrit suivant de l'arme w (avant C6 : invalide)
 const FULL_LEVEL = 1 + STAT_COUNT * (STAT_MAX_LEVEL - 1); // niveau d'une arme dont tout est au maximum (21)
 let saleOffer = -1; // offerId de l'offre soldée de la boutique ouverte ; −1 = aucune
 let salesDrawn = 0; // boutiques ouvertes (un tirage de randEvent() chacune) et soldes posés, depuis le reset
@@ -131,6 +137,9 @@ function buildShadow(render) {
 
 export function init(context) {
   ctx = context;
+  shopU7.init(context); // § E6.U7
+  // § E6.U7 (Décryptage C) : ce qu'une arme possédée propose — un niveau, sinon son survoltage (arme au niveau max)
+  shopU7.lier((w) => (isAvailable(w * 8 + NIVEAU_K) ? 1 : isAvailable(w * 8 + OVERCHARGE_K) ? 2 : 0));
   weapons = ctx.weapons;
   progression = ctx.progression;
   audio = ctx.audio;
@@ -175,6 +184,9 @@ export function init(context) {
       stats,
       // Surcharge (§ E1.D) : proposée quand l'arme est au niveau 21. level = crans achetés, percent = bonus de dégâts actuel (%).
       overcharge: { offerId: w * 8 + OVERCHARGE_K, label: SHOP.overcharge.label, level: 0, percent: 0, nextPercent: 0, cost: 0, baseCost: 0, onSale: false, affordable: false, available: false },
+      // § E6.C6 (G12) : le niveau écrit suivant (offerId = w × 8 + 6) — la même ligne que la carte de niveau
+      niveau: 0, // niveau écrit de l'arme (1 à 8 ; 0 si non possédée) : celui qu'affiche le marchand
+      montee: { offerId: w * 8 + NIVEAU_K, available: false, from: 0, to: 0, lignes: '', cost: -1, baseCost: -1, onSale: false, affordable: false },
     });
   }
 
@@ -211,6 +223,8 @@ export function reset() {
   saleOffer = -1;
   salesDrawn = 0;
   salesMade = 0;
+  CPT_C6.fill(0); // § E6.C6
+  shopU7.reset(); // § E6.U7
   moved = false;
   side = 0;
   M.fill(0);
@@ -498,7 +512,9 @@ export function isArrivalDone() {
 export function open() {
   isOpen = true;
   // § E5.X7 (H6) : les PV réellement rendus, dits sous le titre « Décryptage » (ui.fillShop)
-  view.soin = SHOP.repairOnArrival > 0 ? Math.round(ctx.player.heal(SHOP.repairOnArrival * P.maxHp)) : 0;
+  const soin = shopU7.soinArrivee(SHOP.repairOnArrival); // § E6.U7 : plus de soin gratuit (la réparation se paie)
+  view.soin = soin > 0 ? Math.round(ctx.player.heal(soin * P.maxHp)) : 0;
+  shopU7.ouvrir(); // § E6.U7 : passifs nouveaux de la visite
   // Soldes (§ E1.D) : UN tirage de randEvent() par boutique, toujours (le calendrier des événements reste à
   // « 2 tirages par vague + 1 par boutique », qu'une offre soit soldée ou non).
   saleOffer = pickSale(randEvent());
@@ -518,19 +534,21 @@ function isAvailable(offerId) {
   const k = offerId & 7;
   if (k === 0) return false; // § E2.C : le marchand ne vend plus d'arme (elles sortent des coffres)
   if (weapons.owned[w] === 0) return false;
-  if (k === OVERCHARGE_K) return weapons.getWeaponLevel(w) >= FULL_LEVEL;
+  if (k === OVERCHARGE_K) return survoltageOuvert() && weapons.getWeaponLevel(w) >= FULL_LEVEL; // § E6.C6 : verrouillé
+  if (k === NIVEAU_K) return MARCHAND_C6.actif && weapons.getNiveauEcrit(w) < niveauMaxArmeR1(run.wave > 0 ? run.wave : 1); // § E6.C6 ; § E6.R1 : niveau max de la vague
+  if (MARCHAND_C6.actif && !MARCHAND_C6.statsIsolees) return false;
   return k <= STAT_COUNT && weapons.getLevel(w, k - 1) < STAT_MAX_LEVEL;
 }
 
 /** Offre soldée pour le tirage r ∈ [0, 1) : une des offres disponibles, à chances égales ; −1 s'il n'y en a aucune. */
 function pickSale(r) {
   let n = 0;
-  for (let id = 0; id < WEAPON_COUNT * 8; id++) if ((id & 7) !== 6 && isAvailable(id)) n++;
+  for (let id = 0; id < WEAPON_COUNT * 8; id++) if (isAvailable(id)) n++; // § E6.C6 : k = 6 (niveau) compte
   if (n === 0) return -1;
   let pick = Math.floor(r * n);
   if (pick >= n) pick = n - 1;
   for (let id = 0; id < WEAPON_COUNT * 8; id++) {
-    if ((id & 7) === 6 || !isAvailable(id)) continue;
+    if (!isAvailable(id)) continue;
     if (pick === 0) return id;
     pick--;
   }
@@ -543,6 +561,7 @@ function basePrice(offerId) {
   const k = offerId & 7;
   if (k === 0) return -1; // § E2.C : rien à vendre
   if (k === OVERCHARGE_K) return overchargeCost(w, weapons.getOvercharge(w));
+  if (k === NIVEAU_K) return prixMonteeC6(w); // § E6.C6
   return weapons.getUpgradeCost(w, k - 1);
 }
 
@@ -593,11 +612,13 @@ export function getView() {
     v.onSale = false;
     v.affordable = false;
     v.level = weapons.getWeaponLevel(w);
+    v.niveau = weapons.getNiveauEcrit(w); // § E6.C6 : le niveau écrit (1 à 8), affiché ; v.level (rangs) garde la couleur
+    vueMonteeC6(w, v, money);
     const oc = v.overcharge;
     oc.level = weapons.getOvercharge(w);
     oc.percent = Math.round(SHOP.overcharge.damagePerLevel * oc.level * 100);
     oc.nextPercent = Math.round(SHOP.overcharge.damagePerLevel * (oc.level + 1) * 100);
-    oc.available = isOwned && v.level >= FULL_LEVEL;
+    oc.available = isOwned && v.level >= FULL_LEVEL && survoltageOuvert(); // § E6.C6 : survoltage débloqué par succès
     oc.baseCost = overchargeCost(w, oc.level);
     oc.cost = price(oc.offerId);
     oc.onSale = oc.offerId === saleOffer;
@@ -618,6 +639,8 @@ export function getView() {
       st.affordable = isOwned && !st.maxed && st.cost >= 0 && money >= st.cost;
     }
   }
+  shopU7.remplir(money); // § E6.U7
+  shopU7.remplirCartes(view, money); // § E6.U7 (Décryptage C)
   return view;
 }
 
@@ -630,32 +653,47 @@ export function buy(offerId) {
   // § E1.S : un solde = UN achat. L'offre soldée acquise, le cran suivant de la même ligne revient au prix normal
   // (avant : toute la ligne restait à −30 % jusqu'à la fermeture, surcharge sans plafond comprise).
   if (r === BUY.OK && offerId === saleOffer) saleOffer = -1;
+  if (r === BUY.OK) shopU7.marquerPrise(offerId); // § E6.U7 (Décryptage C) : la carte achetée est prise
   return r;
 }
 
 function buyOffer(offerId) {
   if (!isOpen) return BUY.CLOSED;
   if (!Number.isInteger(offerId) || offerId < 0) return BUY.INVALID;
+  if (offerId >= shopU7.OFFRE_U7 && offerId < shopU7.OFFRE_U7_FIN) {
+    // § E6.U7 : passif ou réparation
+    const r7 = shopU7.acheter(offerId);
+    if (r7 === BUY.OK) getView();
+    return r7;
+  }
   const w = offerId >> 3;
   const k = offerId & 7;
-  if (w >= WEAPON_COUNT || (k > STAT_COUNT && k !== OVERCHARGE_K)) return BUY.INVALID;
+  if (w >= WEAPON_COUNT || (k > STAT_COUNT && k !== OVERCHARGE_K && !(k === NIVEAU_K && MARCHAND_C6.actif))) return BUY.INVALID;
   // § E2.C règle 2 : k = 0 n'est plus une offre. Signature gardée ; rien n'est dépensé, rien n'est donné.
   if (k === 0) return BUY.LOCKED;
   if (weapons.owned[w] === 0) return BUY.NOT_OWNED;
   if (k === OVERCHARGE_K) {
-    if (weapons.getWeaponLevel(w) < FULL_LEVEL) return BUY.LOCKED;
-    if (!progression.spendFragments(price(offerId))) return BUY.TOO_EXPENSIVE;
+    if (weapons.getWeaponLevel(w) < FULL_LEVEL || !survoltageOuvert()) return BUY.LOCKED; // § E6.C6
+    const p = price(offerId);
+    if (!progression.spendFragments(p)) return BUY.TOO_EXPENSIVE;
+    CPT_C6[C_DEPENSE] += p;
     weapons.addOvercharge(w);
     return BUY.OK;
   }
+  if (k === NIVEAU_K) return acheterNiveauC6(w, offerId); // § E6.C6
+  if (MARCHAND_C6.actif && !MARCHAND_C6.statsIsolees) return BUY.LOCKED;
   const s = k - 1;
   if (weapons.getUpgradeCost(w, s) < 0) return BUY.MAXED;
-  if (!progression.spendFragments(price(offerId))) return BUY.TOO_EXPENSIVE;
+  const p = price(offerId);
+  if (!progression.spendFragments(p)) return BUY.TOO_EXPENSIVE;
+  CPT_C6[C_DEPENSE] += p;
+  CPT_C6[C_STATS]++;
   weapons.upgradeStat(w, s);
   return BUY.OK;
 }
 
 export function inspect(out) {
+  out.u7 = shopU7.inspect({}); // § E6.U7
   out.open = isOpen;
   out.merchant = MERCHANT_KEYS[merchant];
   out.sale = saleOffer; // offerId de l'offre soldée (§ E1.D), −1 = aucune
@@ -672,4 +710,75 @@ export function inspect(out) {
   out.side = side; // point de pose courant : 0 = celui du contrat, 1 à 7 = les autres côtés, 8 = repli
   out.lift = M[LIFT];
   out.modele = modele; // modèle Blender posé (§ Z quinquies)
+  out.depense = CPT_C6[C_DEPENSE]; // § E6.C6 : fragments dépensés au marchand depuis le reset
+  out.achatsNiveau = CPT_C6[C_NIVEAUX];
+  out.achatsStat = CPT_C6[C_STATS];
 }
+
+//#region e6:C6
+// =====================================================================================================================
+// § E6.C6 — le marchand vend des NIVEAUX ÉCRITS (docs/refonte-vs.md G12 ; réglages : MARCHAND_C6, config.js) : l'offre
+// k = 6 d'une arme = son niveau suivant, les mêmes rangs et les mêmes lignes que la carte (progression.preparerNiveauArme),
+// au prix de la table (80 … 912, 2 575 pour finir une arme), au prorata des rangs qui manquent si des stats isolées
+// (offres k = 1 … 5, inchangées) ont déjà entamé le niveau. Survoltage (k = 7) : verrouillé tant que le succès qui le
+// débloque n'existe pas (COFFRES_C6.survoltage.debloque, C12). Hors combat (boutique ouverte entre deux vagues).
+// =====================================================================================================================
+const C_DEPENSE = 0;
+const C_NIVEAUX = 1;
+const C_STATS = 2;
+const CPT_C6 = new Float64Array(3);
+const monteeC6 = { niveau: 0, niveauApres: 0, rangs: new Uint8Array(STAT_COUNT) };
+const tmpRangsC6 = new Uint8Array(STAT_COUNT);
+
+function survoltageOuvert() {
+  return !COFFRES_C6.actif || COFFRES_C6.survoltage.debloque;
+}
+
+/** Prix du niveau suivant de l'arme w (prorata des rangs qui manquent), −1 : au niveau 8, non possédée ou C6 éteint. */
+function prixMonteeC6(w) {
+  if (!MARCHAND_C6.actif || weapons.owned[w] === 0) return -1;
+  const L = weapons.getNiveauEcrit(w);
+  if (L >= niveauMaxArmeR1(run.wave > 0 ? run.wave : 1)) return -1; // § E6.R1
+  const manquants = weapons.rangsVersNiveau(w, L + 1, tmpRangsC6);
+  let total = 0;
+  for (let s = 0; s < STAT_COUNT; s++) total += rangC4(w, L + 1, s) - rangC4(w, L, s);
+  return prixNiveauC6(L, manquants, total);
+}
+
+/** Écrit v.montee (offre du niveau suivant) dans la vue du marchand. */
+function vueMonteeC6(w, v, money) {
+  const m = v.montee;
+  m.available = isAvailable(m.offerId);
+  if (!m.available) {
+    m.from = v.niveau;
+    m.to = v.niveau;
+    m.lignes = '';
+    m.baseCost = -1;
+    m.cost = -1;
+    m.onSale = false;
+    m.affordable = false;
+    return;
+  }
+  m.lignes = progression.preparerNiveauArme(w, monteeC6);
+  m.from = monteeC6.niveau;
+  m.to = monteeC6.niveauApres;
+  m.baseCost = prixMonteeC6(w);
+  m.cost = price(m.offerId);
+  m.onSale = m.offerId === saleOffer;
+  m.affordable = m.cost >= 0 && money >= m.cost;
+}
+
+function acheterNiveauC6(w, offerId) {
+  if (!MARCHAND_C6.actif) return BUY.INVALID;
+  const L = weapons.getNiveauEcrit(w);
+  if (L >= niveauMaxArmeR1(run.wave > 0 ? run.wave : 1)) return BUY.MAXED; // § E6.R1
+  const p = price(offerId);
+  if (p < 0) return BUY.MAXED;
+  if (!progression.spendFragments(p)) return BUY.TOO_EXPENSIVE;
+  weapons.rangsVersNiveau(w, L + 1, tmpRangsC6);
+  weapons.applyLevels(w, tmpRangsC6);
+  CPT_C6[C_DEPENSE] += p;
+  CPT_C6[C_NIVEAUX]++;
+  return BUY.OK;
+}
+//#endregion e6:C6

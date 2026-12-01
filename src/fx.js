@@ -24,7 +24,8 @@ import { GROS_BUTIN } from './config.js'; // § E4.K : éclat au ramassage d'un 
 import { SAUVEGARDE_BOSS } from './config.js'; // § E4.Q : éclats de chute et de ramassage de la disquette
 import { BOUCLIER } from './config.js'; // § E4.P : impact atténué et éclats du bouclier du blindé
 import { LISIBILITE_GUIDE } from './config.js'; // § E5.P : chiffres hiérarchisés, rien d'allié sur le héros, éclats plafonnés
-import { CONFORT_FLASHS as CF } from './config.js'; // § E5.X5 (audit C12) : réglage « Flashs »
+import { CONFORT_FLASHS as CF } from './config.js';
+import { E3_ROBOTS, UI_U7 } from './config.js'; // § E6.U7 : la foreuse creuse (mottes, trou, fissure) // § E5.X5 (audit C12) : réglage « Flashs »
 import { ARGF, F_DX, F_DZ, F_V, F_X, F_Z, P, rand } from './state.js';
 import { LOT8 } from './config.js'; // § E5.X8 (E9) : vapeur du boss en récupération
 import { lookDuChargement } from './vfx/look.js'; // 17/11 : look des VFX
@@ -1492,6 +1493,42 @@ export function spawnHealPulse(x, z) {
     pushSpark(K_PUFF);
   }
 }
+
+//#region e6:U7
+// § E6.U7 (Femz, 30/11) — la foreuse CREUSE : trou au sol (anneau épais et sombre, long), fissure (anneau de poussière)
+// et `mottes` mottes de terre (éclats du pool commun, à la couleur reçue, projetées tout autour). Position ARGF[F_X],
+// ARGF[F_Z] (aucun flottant passé en argument, § V). Aucune allocation ; pools pleins : rien de plus.
+const U7F = UI_U7.foreuse;
+const U7_POUSSIERE = E3_ROBOTS.foreuse.dustColor;
+export function spawnCreuseF(mottes, colorHex) {
+  const x = ARGF[F_X];
+  const z = ARGF[F_Z];
+  if (!(x * 0 === 0 && z * 0 === 0)) return;
+  render.writeColor(COL, C_TMP * 3, U7F.trou.couleur);
+  Q[GX] = x;
+  Q[GZ] = z;
+  Q[GRAD] = U7F.trou.rayon;
+  Q[GLIFE] = U7F.trou.secondes;
+  Q[GW] = U7F.trou.largeur;
+  pushRing(C_TMP);
+  render.writeColor(COL, C_TMP * 3, U7_POUSSIERE);
+  Q[GX] = x;
+  Q[GZ] = z;
+  Q[GRAD] = U7F.fissure.rayon;
+  Q[GLIFE] = U7F.fissure.secondes;
+  pushRing(C_TMP);
+  let n = mottes | 0;
+  if (n <= 0) return;
+  render.writeColor(COL, C_TMP * 3, colorHex);
+  Q[OX] = x;
+  Q[OY] = 0.15;
+  Q[OZ] = z;
+  Q[ODX] = 0;
+  Q[ODZ] = 0;
+  Q[OS] = 0.7;
+  emitDebris(n, C_TMP);
+}
+//#endregion e6:U7
 
 /**
  * § E4.K.3 — ramassage d'une grosse gemme ou d'un gros fragment : anneau au sol de la couleur reçue et quelques losanges

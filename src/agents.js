@@ -9,6 +9,7 @@ import { AGENTS, AGENT_COUNT, ARSENALS, ARSENAL_RULES, CHESTS, PLAYER, WEAPON_CO
 import { appliquerTextesAgent } from './config.js'; // § E5.X3 : textes propres à l'agent (bond du Bastion)
 import { BANS, mods, run } from './state.js';
 import { AGENT_OK, WEAPON_OK } from './meta.js'; // § E4.A.5 : verrous de la méta
+import * as ascension from './ascension.js'; // § E6.C10 : passif qui grandit, Ascension
 
 let ctx = null;
 const signatures = new Int8Array(AGENT_COUNT); // arme de départ de chaque agent (WEAPON.*), résolue à l'init
@@ -23,6 +24,7 @@ const reserveA = new Int8Array(WEAPON_COUNT).fill(-1);
 
 export function init(context) {
   ctx = context;
+  ascension.init(ctx); // § E6.C10 : maillage de la ferraille (render est prêt)
   for (let a = 0; a < AGENT_COUNT; a++) signatures[a] = agentSignature(a);
   inArsenal.fill(0);
   arsenalList.fill(-1);
@@ -69,6 +71,7 @@ export function reset() {
   mods.resistToDamage = Pv.resistToDamage > 0 ? Pv.resistToDamage : 0;
   conv[0] = 0;
   onModsChanged();
+  ascension.reset(); // § E6.C10 : passif au palier du niveau de départ, jauge à zéro (après le profil dans mods)
 }
 
 /**
@@ -177,4 +180,5 @@ export function inspect(out) {
   out.arsenal = ar; // § E3.N
   out.arsenalKeys = ar.map((w) => WEAPON_KEYS[w]);
   out.arsenalExhausted = arsenalExhausted();
+  out.ascension = ascension.inspect({}); // § E6.C10
 }

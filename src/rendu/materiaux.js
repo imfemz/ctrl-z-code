@@ -94,6 +94,7 @@ totalEmissiveRadiance += srBase * vEmissive * uEmissiveBoost * ( 1.0 - vFx.x ) +
 const lin = (hex, k = 1) => new THREE.Color(hex).multiplyScalar(k);
 const S = PEINT.sol;
 const K = PEINT.carte;
+const R = PEINT.relief;
 const CARTE = PEINT.theme === 'carte-mere';
 const Q0 = PEINT.qualite[0];
 export const uniformsPeints = {
@@ -183,7 +184,18 @@ export const uniformsPeints = {
   // dans setValueM4 — three renvoie un uniforme qui a changé à CHAQUE programme qui le lit.
   // Colonne k = lumière k ; ligne 0 = (x, y, z, portée), ligne 1 = (couleur × intensité, décroissance).
   uSrPtTex: { value: null },
+  // branche look-relief (30/11) : dalles (taille, joint, biseau, pente), matière (variation, usure, saleté, grain),
+  // (échelle de la saleté, fissures, –, –), multiplicateur du ciel (ombres teintées).
+  uSrRlfDalle: { value: new THREE.Vector4(R.dalle.taille, R.dalle.joint, R.dalle.biseau, R.dalle.pente) },
+  uSrRlfMat: { value: new THREE.Vector4(R.matiere.variation, R.matiere.usure, R.matiere.salete, R.matiere.grain) },
+  uSrRlfMat2: { value: new THREE.Vector4(R.matiere.echelle, R.dalle.fissures, 0, 0) },
+  uSrRlfAmb: { value: new THREE.Vector3(R.ambiance[0], R.ambiance[1], R.ambiance[2]) },
+  // courant dans les pistes : x temps (s, world.update), y vitesse (m/s), z période (m), w gain (0 = éteint)
+  uSrCourant: { value: new THREE.Vector4(0, R.courant.vitesse, R.courant.periode, R.courant.bossSeul ? 0 : R.courant.gain) },
+  uSrCourant2: { value: new THREE.Vector4(R.courant.halo, R.courant.repos, R.courant.part, R.courant.traine) },
+  uSrCourantC: { value: new THREE.Color(R.courant.couleur).convertSRGBToLinear() },
 };
+
 {
   const n = Math.max(1, PEINT.lumieres.nombre);
   const t = new THREE.DataTexture(new Float32Array(n * 2 * 4), n, 2, THREE.RGBAFormat, THREE.FloatType);
@@ -265,6 +277,9 @@ function definesDe(profil) {
   if (profil === 'sol') d.SR_SOL = '';
   if (profil === 'sol' && CARTE) d.SR_CARTE = '';
   if (profil === 'decor') d.SR_DECOR = '';
+  if (R.actif) {
+    d.SR_RELIEF = '';
+  }
   if (statique && P.ombreStatique !== false) d.SR_STATIQUE = '';
   return d;
 }
@@ -289,6 +304,11 @@ const FRAG_PARS = `
 uniform vec4 uSrLum; uniform vec4 uSrQual; uniform vec4 uSrGlow; uniform vec4 uSrStyle; uniform vec2 uSrNuage;
 uniform vec4 uSrCel; uniform vec4 uSrCelBord; uniform float uSrCelSol;
 uniform highp sampler2D uSrPtTex;
+#ifdef SR_RELIEF
+uniform vec4 uSrRlfDalle; uniform vec4 uSrRlfMat; uniform vec4 uSrRlfMat2; uniform vec3 uSrRlfAmb;
+uniform vec4 uSrCourant; uniform vec4 uSrCourant2; uniform vec3 uSrCourantC;
+vec3 srReliefN = vec3( 0.0 ); // perturbation de la normale du sol (monde, x et z), écrite par le sol, lue par l'éclairage
+#endif
 uniform vec3 uSrSableRouge; uniform vec3 uSrSablePale; uniform vec3 uSrChemin;
 // bruit de valeur entier, IDENTIQUE à vegetation.js (densite) : les chemins du sol et les trous dans l'herbe coïncident
 float srHU( vec2 c ) {
@@ -339,6 +359,15 @@ float srNoise( vec2 p ) {
   vec2 i = floor( p ); vec2 f = fract( p ); vec2 u = f * f * ( 3.0 - 2.0 * f );
   return mix( mix( srHash( i ), srHash( i + vec2( 1.0, 0.0 ) ), u.x ), mix( srHash( i + vec2( 0.0, 1.0 ) ), srHash( i + vec2( 1.0 ) ), u.x ), u.y );
 }
+#ifdef SR_RELIEF
+// bruit de valeur ET sa dérivée analytique (x = valeur, yz = d/dp) : un appel au lieu de trois différences finies
+vec3 srNoiseD( vec2 p ) {
+  vec2 i = floor( p ); vec2 f = fract( p ); vec2 u = f * f * ( 3.0 - 2.0 * f ); vec2 du = 6.0 * f * ( 1.0 - f );
+  float a = srHash( i ), b = srHash( i + vec2( 1.0, 0.0 ) ), c = srHash( i + vec2( 0.0, 1.0 ) ), d = srHash( i + vec2( 1.0 ) );
+  float k = a - b - c + d;
+  return vec3( a + ( b - a ) * u.x + ( c - a ) * u.y + k * u.x * u.y, du * vec2( b - a + k * u.y, c - a + k * u.x ) );
+}
+#endif
 #endif
 #ifdef SR_SOL
 uniform vec3 uSrSable; uniform vec3 uSrSableClair; uniform vec3 uSrSableOmbre; uniform vec3 uSrRoche; uniform vec3 uSrRochePied;
@@ -575,6 +604,67 @@ const FRAG_SOL = `
     float imp = smoothstep( 0.0, 0.015, ph ) * ( 1.0 - smoothstep( 0.015, 0.22, ph ) ) * step( 0.45, fract( hk * 13.0 ) );
     totalEmissiveRadiance += uSrPcbImp * imp * piste * dehors;
   }
+
+#if defined( SR_RELIEF ) && defined( SR_PLAN )
+  {
+    // ---- look-relief : dalles biseautées, usure, fissures, saleté, micro-relief ----
+    float garde = 1.0; // pas de relief sur le processeur central
+    { vec2 aq0 = abs( srP ) - vec2( uSrCpu.x + 0.3 ); garde = smoothstep( 0.0, 0.4, max( aq0.x, aq0.y ) ); }
+    float dt = 1.0 - smoothstep( 0.06, 0.25, px ); // fondu au loin
+    vec2 grad = vec2( 0.0 );
+    float ao = 1.0;
+    float Td = uSrRlfDalle.x;
+    if ( Td > 0.0 ) {
+      vec2 p = srP / Td;
+      float rang = floor( p.y );
+      p.x += srHash( vec2( rang, 3.7 ) ); // rangées décalées
+      vec2 id = floor( p );
+      vec2 fr = fract( p );
+      float wx = Td;
+      if ( srHash( id + 0.37 ) < 0.35 ) { // dalle coupée en deux
+        float h2 = step( 0.5, fr.x ); fr.x = fract( fr.x * 2.0 ); wx = Td * 0.5; id = id * vec2( 2.0, 1.0 ) + vec2( h2, 0.0 );
+      }
+      vec2 dm = vec2( min( fr.x, 1.0 - fr.x ) * wx, min( fr.y, 1.0 - fr.y ) * Td );
+      float e = min( dm.x, dm.y ) + ( srNoise( srP * 2.7 + id * 3.1 ) - 0.5 ) * uSrRlfDalle.y * 1.4; // arêtes irrégulières
+      vec2 dIn = dm.x < dm.y ? vec2( fr.x < 0.5 ? 1.0 : -1.0, 0.0 ) : vec2( 0.0, fr.y < 0.5 ? 1.0 : -1.0 );
+      float J = uSrRlfDalle.y, B = uSrRlfDalle.z;
+      float joint = srCouv( e - J, px );
+      float t = clamp( ( e - J ) / B, 0.0, 1.0 );
+      float pente = ( 1.0 - t ) * ( 1.0 - t ) * ( 1.0 - joint ); // biseau arrondi
+      grad += -dIn * pente * uSrRlfDalle.w;
+      // valeur et teinte propres à la dalle
+      float hv = srHash( id + 11.1 );
+      col *= 1.0 + ( hv - 0.5 ) * 2.0 * uSrRlfMat.x;
+      col = mix( col, col * vec3( 0.86, 0.94, 1.2 ), step( 0.72, srHash( id + 5.3 ) ) * 0.6 );
+      // usure : éclats clairs sur les arêtes
+      float eclat = smoothstep( 0.55, 0.7, srNoise( srP * 5.0 + id * 1.7 ) ) * ( 1.0 - smoothstep( J, J + B * 1.3, e ) ) * ( 1.0 - joint );
+      col = mix( col, uSrPcbClair * 1.7 + 0.015, eclat * uSrRlfMat.y * dt );
+      // fissures sur quelques dalles
+      if ( srHash( id + 23.7 ) < uSrRlfMat2.y ) {
+        float cr = abs( srNoise( srP * 1.1 + id * 7.3 ) - 0.5 ) + abs( srNoise( srP * 4.0 + id ) - 0.5 ) * 0.15;
+        float fis = srCouv( cr - 0.012, max( px, 0.004 ) ) * smoothstep( J + B, J + B * 3.0, e );
+        col = mix( col, uSrPcbTrou * 0.5, fis * 0.85 * dt );
+      }
+      col = mix( col, uSrPcbTrou * 0.45, joint * dt );
+      ao *= mix( 0.62, 1.0, smoothstep( J, J + B * 2.6, e ) );
+    }
+    // saleté (fbm) : grandes nappes sombres, plus fortes dans les creux
+    float S = uSrRlfMat2.x;
+    float fb = 0.0;
+    if ( uSrRlfMat.z > 0.0 ) {
+      fb = ( 0.5 * srNoise( srP * S ) + 0.25 * srNoise( srP * S * 2.1 + 3.0 ) + 0.125 * srNoise( srP * S * 4.3 + 9.0 ) ) / 0.875; // 3 octaves
+      col *= mix( 1.0, 0.5 + 0.75 * fb, uSrRlfMat.z );
+    }
+    col *= mix( 1.0, ao, 1.0 - fb * 0.4 );
+    // micro-relief (bruit dérivé) : le grain accroche la lumière rasante
+    if ( uSrRlfMat.w > 0.0 && dt > 0.0 ) {
+    float G = 2.2, g2 = 7.0;
+    vec2 dh = srNoiseD( srP * G ).yz * G, dk = srNoiseD( srP * g2 + 5.0 ).yz * g2; // pentes du grain (dérivée analytique)
+    grad += - ( dh * 0.12 + dk * 0.025 ) * uSrRlfMat.w;
+    }
+    srReliefN = vec3( grad.x, 0.0, grad.y ) * garde * dt;
+  }
+#endif
 #ifdef SR_PLAN
   {
     // plan de routage cuit : monde (x, z) → uv ((x + E) / 2E, (E − z) / 2E) (texture chargée avec flipY)
@@ -603,6 +693,19 @@ const FRAG_SOL = `
     float fb = 0.5 * srNoise( pb ) + 0.25 * srNoise( pb * 2.03 + 7.1 ) + 0.125 * srNoise( pb * 4.11 + 3.7 ) + 0.0625 * srNoise( pb * 8.3 + 1.9 );
     float bruitE = mix( uSrBruitE.y, 1.25, smoothstep( 0.2, 0.75, fb / 0.9375 ) );
     totalEmissiveRadiance += uSrEnergie * alim * K * ( uSrPulse.z * front + uSrPulse.w * traine ) * bruitE;
+  #ifdef SR_RELIEF
+    if ( uSrCourant.w > 0.0 ) {
+      // courant permanent (look-relief) : des paquets partent du processeur et courent vers l'extérieur sur les pistes.
+      // Front net côté extérieur, traîne vers le centre ; chaque paquet n'allume qu'une partie de la carte (porte).
+      float u = ( r - uSrCourant.x * uSrCourant.y ) / uSrCourant.z + srNoise( srP * 0.045 + 3.1 ) * 1.4;
+      float pq = pow( fract( u ), uSrCourant2.w );
+      float porte = smoothstep( 1.0 - uSrCourant2.z - 0.12, 1.0 - uSrCourant2.z + 0.12, srNoise( srP * 0.07 + floor( u ) * 7.13 ) );
+      float fil = max( piste, alim );
+      float halo = clamp( texture2D( uSrPlanTex, uvP, 3.5 ).r * dansPlan / 0.6, 0.0, 1.0 );
+      float cpuHors = smoothstep( uSrCpu.x - 0.5, uSrCpu.x + 1.5, max( abs( srP.x ), abs( srP.y ) ) );
+      totalEmissiveRadiance += uSrCourantC * K * cpuHors * uSrCourant.w * ( pq * porte * ( fil + halo * uSrCourant2.x ) + alim * uSrCourant2.y );
+    }
+  #endif
     // processeur central (substrat + capot), plat : couleur cuite, émissif de la rainure et de la gravure
     vec2 q = srP / uSrCpu.y;
     vec2 uvC = vec2( q.x, - q.y ) * 0.5 + 0.5;
@@ -654,6 +757,9 @@ diffuseColor.rgb *= 0.92 + 0.16 * srNoise( vSrW.xz * 0.45 + vSrW.y * 0.3 );
 const FRAG_LIGHTS = `
 {
   vec3 srN = normal;
+  #ifdef SR_RELIEF
+  srN = normalize( srN + ( viewMatrix * vec4( srReliefN, 0.0 ) ).xyz ); // look-relief : sol en relief
+  #endif
   vec3 srV = isOrthographic ? vec3( 0.0, 0.0, 1.0 ) : normalize( vViewPosition );
   totalEmissiveRadiance *= SR_EMI; // gain émissif du profil (accents cyan du héros)
   {
@@ -709,6 +815,9 @@ const FRAG_LIGHTS = `
   #endif
   // niveau de la lumière d'ambiance (panne de courant, § E1.C) : soleil, ciel, voile d'ombre et liseré — pas les émissifs
   srAmb *= uSrLum.w;
+  #ifdef SR_RELIEF
+  srAmb *= uSrRlfAmb; // look-relief : ombres teintées
+  #endif
   srSunCol *= uSrLum.w;
   // passe 4 : vraies lumières ponctuelles des grands moments (explosions, flammes du boss), diffus enveloppé
   // (intégration : uniformes du monde au lieu des PointLight de three ; même atténuation que getDistanceAttenuation r170)${ptCorps}
@@ -973,3 +1082,53 @@ export function peindre(old, { profil = 'objet' } = {}) {
   };
   return material;
 }
+
+//#region e6:CAM3P
+// § E6.CAM3P : décor entre la caméra 3P et l'agent rendu transparent — tramage en gros pixels (Bayer 4 × 4) dans un
+// cylindre autour du segment œil → agent (la référence fond ces objets au lieu de rapprocher la caméra). Le décor est
+// fusionné par atlas (un maillage par famille) : le fondu est calculé PAR PIXEL dans le shader, pas par objet. Uniformes
+// partagés, écrits à chaque image par camera.place3P (lierFondu) : uSrFondu = œil (xyz) + actif (w) ; uSrFonduC = point
+// visé sur l'agent (xyz) + taille du gros pixel (w) ; uSrFonduR = rayon, bord, garde avant l'agent (m), part gardée.
+import { CAM3P } from '../config.js';
+export const uSrFondu = { value: new THREE.Vector4(0, 0, 0, 0) };
+export const uSrFonduC = { value: new THREE.Vector4(0, 0, 0, CAM3P.fondu.pixel) };
+export const uSrFonduR = { value: new THREE.Vector4(CAM3P.fondu.rayon, CAM3P.fondu.bord, CAM3P.fondu.garde, CAM3P.fondu.reste) };
+/** Ajoute le fondu 3P au matériau peint m du décor (clé de programme « -fondu »). */
+export function ajouterFonduCamera(m) {
+  const base = m.onBeforeCompile;
+  m.onBeforeCompile = (shader, renderer) => {
+    base.call(m, shader, renderer);
+    shader.uniforms.uSrFondu = uSrFondu;
+    shader.uniforms.uSrFonduC = uSrFonduC;
+    shader.uniforms.uSrFonduR = uSrFonduR;
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform vec4 uSrFondu; uniform vec4 uSrFonduC; uniform vec4 uSrFonduR;
+float srB2( vec2 q ) { return mod( q.x * 2.0 + q.y * 3.0, 4.0 ); }`,
+      )
+      .replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+  if ( uSrFondu.w > 0.5 ) {
+    vec3 srAB = uSrFonduC.xyz - uSrFondu.xyz;
+    float srL2 = max( dot( srAB, srAB ), 1e-4 );
+    float srT = clamp( dot( vSrW - uSrFondu.xyz, srAB ) / srL2, 0.0, 1.0 );
+    float srLen = sqrt( srL2 );
+    if ( srT * srLen < srLen - uSrFonduR.z ) {
+      float srK = 1.0 - smoothstep( uSrFonduR.x - uSrFonduR.y, uSrFonduR.x, length( vSrW - uSrFondu.xyz - srAB * srT ) );
+      if ( srK > 0.0 ) {
+        vec2 srP = floor( gl_FragCoord.xy / uSrFonduC.w );
+        float srS = ( 4.0 * srB2( mod( srP, 2.0 ) ) + srB2( mod( floor( srP * 0.5 ), 2.0 ) ) + 0.5 ) / 16.0;
+        if ( srS >= mix( 1.0, uSrFonduR.w, srK ) ) discard;
+      }
+    }
+  }`,
+      );
+  };
+  const key = m.customProgramCacheKey;
+  m.customProgramCacheKey = () => (typeof key === 'function' ? key.call(m) : '') + '-fondu';
+  return m;
+}
+//#endregion e6:CAM3P

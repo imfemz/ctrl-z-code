@@ -10,6 +10,7 @@ import { GROS_BUTIN, REGROUPEMENT } from './config.js'; // § E4.K : regroupemen
 import { ARGF, F_V, F_X, F_Z, P, mods, rand } from './state.js';
 import { RECAP_T } from './config.js'; // § E5.E.2 : récap des ramassages
 import { RAM_I, RAM_N, RAM_V } from './ramassage.js';
+import { FRAGMENTS_R1 } from './config.js'; // § E6.R1 : moins de fragments lâchés par les robots
 
 let progression = null;
 let fx = null;
@@ -382,7 +383,15 @@ export function dropLoot(x, z, type) {
   const T = ENEMIES.types[type];
   if (!T) return;
   spawnGem(x, z, T.gemXp);
-  if (T.fragChance > 0 && rand() < T.fragChance) spawnFragment(x, z, T.fragValue);
+  if (T.fragChance > 0 && rand() < T.fragChance * FRAGMENTS_R1.chanceMul) spawnFragment(x, z, T.fragValue); // § E6.R1 : × chanceMul
+}
+
+/** § E6.B3011 : la gemme seule d'un robot (ni fragment) — complément sans butin (BUTIN_B3011). No-op pour le boss. */
+export function dropGem(x, z, type) {
+  if (type === ENEMY.BOSS) return;
+  const T = ENEMIES.types[type];
+  if (!T) return;
+  spawnGem(x, z, T.gemXp);
 }
 
 /**

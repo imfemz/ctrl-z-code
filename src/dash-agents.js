@@ -23,6 +23,8 @@ const RES = new Float32Array(2);
 const TR = new Float64Array(7);
 // Leurre du pas de l'ombre : [0] x, [1] z, [2] vie restante (s), [3] prochaine bouffée (s)
 const LE = new Float64Array(4);
+/** § E6.C10 : dashs partis depuis le chargement (entier, jamais remis à 0 ; lu par ascension.js : Surrégime). */
+export const DASHS = new Uint32Array(1);
 // Départ du dash courant : [0] x, [1] z, [2] agent (−1 : aucun dash en cours)
 const DEP = new Float64Array(3);
 /** Vitesse (m/s) et hauteur max (m) du dash courant, lues par player.js (trajet) et heros-anim (bond). */
@@ -58,6 +60,7 @@ export function reset() {
  */
 export function depart(baseSpeed, baseDuration) {
   const a = run.agent;
+  DASHS[0]++; // § E6.C10
   DEP[0] = P.x;
   DEP[1] = P.z;
   DEP[2] = a;
@@ -167,6 +170,9 @@ function onde() {
   }
   ctx.audio.play(SFX.HAMMER, P.x, P.z);
   if (ctx.camera && ctx.camera.addTraumaAt) ctx.camera.addTraumaAt(B.trauma, TRAUMA.FIRE, P.x, P.z);
+  //#region e6:CAM3P
+  if (ctx.camera && ctx.camera.atterrir) ctx.camera.atterrir(); // § E6.CAM3P : à-coup d'atterrissage de la vue 3P
+  //#endregion e6:CAM3P
 }
 
 // § E5.F (demande de Femz du 17/11 : « Bastion doit récupérer de la vie quand il tue des ennemis avec son dash ») :

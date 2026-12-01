@@ -186,7 +186,7 @@ function emettre(k) {
   const f = EM[o + 7] > 0.5;
   fumee[i] = f ? 1 : 0;
   vie[i] = (f ? F.vieFumee : F.vieFeu) * (0.75 + 0.5 * r3);
-  taille[i] = (f ? F.tailleFumee : F.tailleFeu) * (0.75 + 0.5 * r4);
+  taille[i] = (f ? F.tailleFumee * facteurs[1] : F.tailleFeu * facteurs[0]) * (0.75 + 0.5 * r4);
   graine[i] = r2;
 }
 
@@ -236,6 +236,12 @@ function pas() {
 
 /** Entrée de update : [0] = dt simulé (passé par tableau : un flottant en argument serait emballé, § V). */
 export const entree = new Float64Array(1);
+/**
+ * Facteurs de CETTE instance sur ANIM.flammes : [0] tailleFeu, [1] tailleFumee, [2] opaciteFumee (1 = les réglages tels
+ * quels : le jeu). Posés une fois par l'instance « ?menu » des boss du titre (§ E6.U5), qui écrivait avant ANIM.flammes à
+ * chaque image — un objet de réglages en dictionnaire : un flottant neuf alloué à chaque écriture.
+ */
+export const facteurs = new Float64Array([1, 1, 1]);
 /** Avance de entree[0] secondes simulées (sous-pas fixes). */
 export function update() {
   const dt = entree[0];
@@ -286,7 +292,7 @@ export function sync() {
       as[ns * 4] = sz * (1.0 + 1.6 * u) * F.grossitFumee;
       as[ns * 4 + 1] = h;
       const entree = h > 0.33 ? (0.45 - h) / 0.12 : 1;
-      as[ns * 4 + 2] = F.opaciteFumee * entree * (1 - u) * (1 - u) * 1.6;
+      as[ns * 4 + 2] = F.opaciteFumee * facteurs[2] * entree * (1 - u) * (1 - u) * 1.6;
       as[ns * 4 + 3] = graine[i];
       ns++;
     }

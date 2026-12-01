@@ -1738,6 +1738,7 @@ function mesurerVitrine() {
   VB[9] = H;
   VT[2] = s;
   crtTaille(gw, gh, s); // § E5.AQ
+  VMES[0]++; // § E6.U1 : la caméra du décor 3D des menus se recale
   return true;
 }
 
@@ -1940,6 +1941,7 @@ export function vitrineAttente() {
 export function closeVitrine() {
   if (VN[0] === 0) return;
   VN[0] = 0;
+  VMES[0]++; // § E6.U1
   attenteVitrine(0);
   if (g2dV) g2dV.clearRect(0, 0, toileV.width, toileV.height);
   reduireToile(); // une toile plein écran garde ≈ 15 Mo de tampon à 2560 × 1440 : 8 × 8 tant qu'elle ne sert pas (mesurerVitrine la reprend)
@@ -2011,6 +2013,41 @@ export function renderVitrine(realDt) {
   renderer.setClearColor(SAUVE_CLEAR, alpha);
   VN[5]++;
 }
+
+//#region e6:U1-camera-vitrine
+// § E6.U1 — décor 3D des menus (src/menu/decor-titre.js) vu par la caméra de la vitrine. VMES[0] : numéro de mesure,
+// changé à chaque recadrage (mesurerVitrine) et à la fermeture : le décor ne relit la caméra que quand il change.
+const VMES = new Int32Array(1);
+
+/** Numéro de la dernière mesure de la vitrine (change à chaque recadrage et à la fermeture). Sans allocation. */
+export function mesuresVitrine() {
+  return VMES[0];
+}
+
+/** Vitrine ouverte en cadre « fiche » (écran Agents) : main.js y rend le décor 3D des menus. Sans allocation. */
+export function vitrineFiche() {
+  return VN[0] === 1 && VN[2] === 0;
+}
+
+/**
+ * Recopie la caméra de la vitrine ouverte et mesurée dans cam (position et rotation dans le repère de la vitrine — pieds
+ * de l'agent à l'origine —, fov, film, aspect et point principal de la toile entière, sans la région de l'agent). Rend
+ * le cadre (0 fiche, 1 titre) ou −1 (vitrine fermée ou pas encore mesurée : rien n'est touché). Hors image (à chaque
+ * nouvelle mesure).
+ */
+export function cameraVitrine(cam) {
+  if (VN[0] !== 1 || VN[4] === 1 || camV === null || VB[8] <= 0) return -1;
+  cam.position.copy(camV.position);
+  cam.quaternion.copy(camV.quaternion);
+  cam.fov = camV.fov;
+  cam.filmGauge = camV.filmGauge;
+  cam.filmOffset = camV.filmOffset;
+  cam.zoom = 1;
+  cam.aspect = camV.aspect;
+  cam.setViewOffset(VB[8], VB[9], VB[8] * 0.5 - VT[4], VB[9] * 0.5 - VT[5], VB[8], VB[9]); // met aussi la projection à jour
+  return VN[2];
+}
+//#endregion
 
 //#region e5:AQ-crt-vitrine
 // § E5.AQ — looks pixel CRT de la vitrine (VITRINE.crt, propositions à Femz). L'agent est rendu dans crtRT à la taille

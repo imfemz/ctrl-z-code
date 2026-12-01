@@ -432,9 +432,16 @@ export function init(context) {
     skipLots: () => A.skipLots(),
     banishLot: (k) => A.banishLot(k),
     skipChestAnimation: () => A.skipChestAnimation(),
+    //#region e6:COFFRE2
+    // § E6.COFFRE2 : coffre v2 — mêmes effets et mêmes gardes que le joueur (boutons, Entrée)
+    coffreOuvrir: () => A.coffreOuvrir(),
+    coffrePrendre: () => A.coffrePrendre(),
+    coffreBannir: () => A.coffreBannir(),
+    coffreActiver: () => A.coffreActiver(),
+    //#endregion e6:COFFRE2
     /** Un coffre de plus en attente ; rarities = [r0, r1, r2] impose la rareté de ses lots (−1 ou absent : tirée). */
-    openChest(rarities) {
-      ctx.chests.debugOpen(rarities);
+    openChest(rarities, size) {
+      ctx.chests.debugOpen(rarities, size); // § E6.C6 : size = 1, 3 ou 5 lots (défaut 1)
       return run.chests;
     },
     /** Pose un coffre au sol en (x, z). */
@@ -535,6 +542,10 @@ export function init(context) {
     resetItems: () => ctx.items.reset(),
     /** Cartes d'objet au choix de niveau : false = bonus seulement (tests écrits pour les dix bonus). */
     setItemCards: (on) => ctx.progression.debugItemCards(on),
+    /** § E6.C3 : compteurs des cartes de niveau (relancer, passer, bannir, verrouiller ; < 0 = inchangé). */
+    setOutilsCartes: (a, b, c, d) => ctx.progression.setOutilsCartes(a, b, c, d),
+    /** § E6.C3 : verrouille la carte n° index (elle revient au tirage suivant). */
+    lockChoice: (index) => ctx.progression.lockChoice(index),
     /** Bannit (1) ou rend (0) un objet, comme le ferait « Bannir ». */
     banItem(id, on = true) {
       BANS.items[id] = on ? 1 : 0;
@@ -636,6 +647,8 @@ export function init(context) {
     },
     setWeaponOwned: (w, owned) => ctx.weapons.debugSetOwned(w, owned),
     setStatLevel: (w, s, level) => ctx.weapons.debugSetLevel(w, s, level),
+    /** § E6.C4 : l'arme possédée w prend exactement les rangs du niveau écrit L (1 à 8). */
+    setNiveauArme: (w, L) => ctx.weapons.debugSetNiveauEcrit(w, L),
     /** § E3.I : état de la pause (fenêtre d'un élément, panneaux repliés) et du portrait 3D. */
     pauseInfo: () => ({ ui: ctx.ui.inspectPause(), agent: ctx.pauseAgent ? ctx.pauseAgent.inspect() : null }),
     /** § E3.I : Échap en pause, comme main.handleKeys (vrai : une fenêtre ou un panneau a été refermé). */
@@ -1046,6 +1059,7 @@ function snapshot() {
   const b = game.best;
   s.best = b ? { wave: b.wave, kills: b.kills, level: b.level, time: b.time } : null;
   s.recordBeaten = !!game.recordBeaten; // § E1.D : record battu pendant cette partie
+  s.partie = { derniereVague: game.derniereVague, initiation: game.initiation, victoire: game.victoire, tempsTotal: game.tempsTotal, tempsVictoire: game.tempsVictoire, purge: ctx.purge ? ctx.purge.inspect({}) : null }; // § E6.C2 ; § E6.C2b : temps à la victoire, Purge
   s.errors = errors.length;
   return s;
 }

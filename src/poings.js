@@ -15,6 +15,7 @@ import { DMG_SRC } from './config.js';
 import * as CB from './anim/combos.js';
 import { armesCoupees } from './anim/coup-pied.js';
 import { levels } from './weapons.js';
+import { horsCibleF } from './enemies-e3.js'; // § E6.C8
 
 let grid = null;
 let damage = null;
@@ -111,6 +112,7 @@ function plusProche() {
   S[7] = S[3];
   for (let i = 0; i < n; i++) {
     if (E.alive[i] === 0 || E.sus[i] !== 0) continue;
+    if (horsCibleF(i) === 1) continue; // § E6.C8 : foreuse sous terre (C8.enfouieHorsCible)
     const dx = X[i] - P.x;
     const dz = Z[i] - P.z;
     const d = Math.sqrt(dx * dx + dz * dz) - R[i];

@@ -13,7 +13,8 @@ import * as contact from './rendu/ombres-contact.js';
 import * as lumieresEmises from './rendu/lumieres.js';
 import * as ombreStatique from './rendu/ombre-statique.js';
 import { setLumiere, uniformsPeints } from './rendu/materiaux.js';
-import { P, run } from './state.js';
+import { uSrFondu, uSrFonduC } from './rendu/materiaux.js'; // § E6.CAM3P : fondu du décor devant l'agent
+import { E, P, run } from './state.js';
 import { chargerGeometrie } from './rendu/glb.js';
 import * as peint from './rendu/index.js';
 
@@ -185,6 +186,9 @@ export async function preload() {
 export function init(context) {
   ctx = context;
   view = ctx.camera.view;
+  //#region e6:CAM3P
+  if (ctx.camera.lierFondu) ctx.camera.lierFondu(uSrFondu, uSrFonduC); // § E6.CAM3P : écrits par camera.place3P
+  //#endregion e6:CAM3P
   const scene = ctx.scene;
   seed = WORLD.seed | 0;
   const sd = WORLD.light.sunDir;
@@ -502,6 +506,24 @@ function buildCarcasses(render) {
  * F10 : la caméra d'ombre du soleil s'ajuste à l'emprise visible et se recale au texel (src/rendu/lumiere.js), les
  * ombres de nuages glissent, la végétation recopie ses carreaux vus et suit le vent et les pousseurs.
  */
+/**
+ * Look-relief : courant rouge dans les pistes, seulement pendant un boss (Femz 30/11). Fondu d'entrée / sortie, battement
+ * de l'intensité ; le temps n'avance que s'il est visible (bouclé sur un nombre entier de périodes).
+ */
+const courant = { niv: 0, t: 0 };
+function majCourant(dt, U) {
+  const C = PEINT.relief.courant;
+  if (!PEINT.relief.actif || !(C.gain > 0)) return;
+  const cible = !C.bossSeul || E.bossIndex >= 0 ? 1 : 0;
+  courant.niv += Math.sign(cible - courant.niv) * Math.min(Math.abs(cible - courant.niv), dt / Math.max(0.01, C.fondu));
+  const V = U.uSrCourant.value;
+  if (courant.niv <= 0) { V.w = 0; return; }
+  courant.t = (courant.t + dt) % ((C.periode / C.vitesse) * 1000);
+  const bat = 1 - C.profondeur * (0.5 - 0.5 * Math.cos(courant.t * Math.PI * 2 * C.battement));
+  V.x = courant.t;
+  V.w = C.gain * courant.niv * bat;
+}
+
 /** Impulsion d'énergie du début de vague : un front part du processeur central et court sur les bus alimentés. */
 function majImpulsion(dt) {
   if (run.wave !== impulsion.vague) {
@@ -519,6 +541,7 @@ function majImpulsion(dt) {
   impulsion.t += dt;
   const I = PLAN.impulsion;
   const U = uniformsPeints;
+  majCourant(dt, U);
   const t = impulsion.t;
   if (t < I.duree) {
     const fin = 1 - Math.min(1, Math.max(0, (t - I.duree * 0.6) / (I.duree * 0.4))); // fondu de fin

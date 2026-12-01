@@ -1,0 +1,213 @@
+/* COFFRE V2 (ARCHITECTURE.md § E6.COFFRE2) — l'écran du coffre refait (variante A, traitement 3 « Rareté et matière »),
+   habillé par le KIT UI PIXEL (assets/ui/kit-pixel/kit-pixel.css, § E6.KIT). Écran de 80 × 45 rem.
+   Valeurs : COFFRE2 (config.js), posées en variables --c2-* et en keyframes par src/ui-coffre2.js (une fois).
+   Polices : seulement les variables du thème (--sr-display : titres, boutons, niveaux, chiffres, libellés ; --sr-text :
+   phrases). Ombres des textes et halo des fenêtres : seulement les classes du kit (.kp-ombre-*, .kp-fenetre). Animations sur
+   transform et opacity seulement. Tout le décor vit dans .c2-scene (aucun texte dans la scène). */
+
+/* l'écran du coffre v2 remplace l'ancien contenu de .sr-chest (coffre C d'U6, roulette d'avant) */
+.sr-chest > .c2 { display: none; }
+:root .sr-chest.c2-actif { display: block; padding: 0; overflow: hidden; background: none; }
+:root .sr-chest.c2-actif > :not(.c2) { display: none !important; }
+:root .sr-chest.c2-actif > .c2 { display: block; }
+
+.c2 {
+  position: absolute;
+  inset: 0;
+  color: #e4ebf1;
+  font-family: var(--sr-display);
+  pointer-events: auto;
+}
+.c2-voile { position: absolute; inset: 0; background: rgba(2, 5, 4, 0.66); }
+.c2.c2-ouvre .c2-voile { animation: c2-fondu var(--c2-ouverture) ease-out both; }
+@keyframes c2-fondu { from { opacity: 0; } to { opacity: 1; } }
+
+/* ----- panneaux ----- */
+.c2-panneau { position: absolute; display: flex; flex-direction: column; }
+.c2.c2-ouvre .c2-panneau { animation: c2-ouvre var(--c2-ouverture) cubic-bezier(0.85, 0, 0.15, 1) both; }
+@keyframes c2-ouvre { from { opacity: 0; transform: scale(var(--c2-echelle0)); } to { opacity: 1; transform: none; } }
+.c2-g { left: 1.5rem; top: 3.5rem; width: 17.5rem; height: 38rem; }
+.c2-d { right: 1.5rem; top: 3.5rem; width: 17.5rem; height: 38rem; }
+.c2-c { left: calc(50% - 17rem); top: 3.5rem; width: 34rem; height: 38rem; }
+.c2-bande { flex: none; display: flex; align-items: center; height: 3.4rem; padding: 0 0.6rem; }
+.c2-bande-t { margin: 0; font: 400 1.4rem/1 var(--sr-display); letter-spacing: 0.06em; color: #ffffff; }
+.c2-corps { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.6rem 0.3rem; }
+.c2-sep { width: 100%; }
+
+/* arsenal : sections, cases (vide, pleine teintée par la rareté de son niveau, verrouillée) */
+.c2-section-t { margin: 0 0 0.5rem; font: 400 1.05rem/1 var(--sr-display); letter-spacing: 0.04em; color: #a8f7c2; }
+.c2-grille { display: grid; grid-template-columns: repeat(4, 3.3rem); gap: 0.25rem; }
+.c2-case { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.15rem; height: 4.3rem; }
+.c2 .c2-case > svg.c2-case-ic { width: 2.1rem; height: 2.1rem; font-size: 2.1rem; }
+.c2-case-niv { font: 400 0.7rem/1 var(--sr-display); color: #f4f050; white-space: nowrap; }
+.c2-case-rarete[data-r] .c2-case-niv, .c2-case[data-r] .c2-case-niv { color: color-mix(in srgb, var(--c2-rc, #f4f050) 55%, #ffffff); }
+.c2-cadenas { display: none; width: 1.4rem; height: 1.4rem; image-rendering: pixelated; }
+.c2-case-vague { display: none; font: 400 0.55rem/1.1 var(--sr-display); color: #9fb3aa; white-space: pre-line; text-align: center; }
+.c2-case[data-kp='vide'] > svg, .c2-case[data-kp='verrou'] > svg, .c2-case[data-kp='vide'] .c2-case-niv, .c2-case[data-kp='verrou'] .c2-case-niv { display: none; }
+.c2-case[data-kp='verrou'] .c2-cadenas, .c2-case[data-kp='verrou'] .c2-case-vague { display: block; }
+
+/* stats : groupes de FICHE_STATS séparés par le séparateur du kit ; libellé à gauche, valeur à droite */
+.c2-stats { gap: 0.35rem; padding-top: 0.4rem; }
+.c2-groupe { display: flex; flex-direction: column; }
+.c2-stat { display: flex; justify-content: space-between; align-items: center; height: 1.32rem; padding: 0 0.3rem; }
+.c2-stat-l { font: 400 0.85rem/1 var(--sr-display); color: #c3d2cb; }
+.c2-stat-v { font: 400 0.9rem/1 var(--sr-display); color: #ffffff; }
+
+/* ----- fenêtre du coffre : tête (rareté, nom, une ligne ; pastilles des lots), scène, pied (boutons) ----- */
+.c2-tete {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  height: 7.5rem;
+  padding: 0 1.5rem;
+  text-align: center;
+}
+.c2-kicker { font: 400 0.85rem/1 var(--sr-display); letter-spacing: 0.3em; color: #a8f7c2; min-height: 0.85rem; }
+.c2-titre { margin: 0; font: 400 2.3rem/1 var(--sr-display); letter-spacing: 0.03em; color: #ffffff; min-height: 2.3rem; white-space: nowrap; }
+.c2-ligne { font: 400 0.95rem/1.15 var(--sr-display); color: #c9d6cf; min-height: 1.1rem; white-space: nowrap; }
+.c2-ligne[data-phrase='1'] { font-family: var(--sr-text); } /* phrase explicative */
+.c2-c.c2-banni .c2-kicker { color: #ff3b3b; }
+.c2-c.c2-banni .c2-titre { text-decoration: line-through; text-decoration-thickness: 0.125rem; color: #9aa7a1; }
+.c2-tete.c2-txt-a > :is(.c2-kicker, .c2-titre, .c2-ligne) { animation: c2-txt-a var(--c2-texte) cubic-bezier(0.55, 0, 1, 0.45) both; }
+.c2-tete.c2-txt-b > :is(.c2-kicker, .c2-titre, .c2-ligne) { animation: c2-txt-b var(--c2-texte) cubic-bezier(0.55, 0, 1, 0.45) both; }
+.c2-tete > .c2-titre { animation-delay: var(--c2-texte-decale) !important; }
+.c2-tete > .c2-ligne { animation-delay: calc(2 * var(--c2-texte-decale)) !important; }
+@keyframes c2-txt-a { from { opacity: 0; transform: scale(var(--c2-texte-echelle0)); } 20% { opacity: 1; } to { opacity: 1; transform: none; } }
+@keyframes c2-txt-b { from { opacity: 0; transform: scale(var(--c2-texte-echelle0)); } 20% { opacity: 1; } to { opacity: 1; transform: none; } }
+.c2-pips { position: absolute; right: 1.1rem; top: 1rem; display: flex; gap: 0.3rem; }
+.c2-pip { width: 0.6rem; height: 0.6rem; box-shadow: inset 0 0 0 0.125rem #2e4a40; }
+.c2-pip[data-etat='ici'] { box-shadow: inset 0 0 0 0.125rem var(--rc); }
+.c2-pip[data-etat='fait'] { background: var(--rc); box-shadow: none; }
+.c2-pip[data-etat='banni'] { background: #ff3b3b; box-shadow: none; }
+
+.c2-scene {
+  position: relative;
+  flex: none;
+  height: var(--c2-scene-h);
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 70%, #101a26, #05080b 70%);
+}
+.c2-monde { position: absolute; inset: 0; transform-origin: 50% var(--c2-pivot); }
+.c2-halo {
+  position: absolute;
+  left: 50%;
+  top: var(--c2-cy);
+  width: 22rem;
+  height: 22rem;
+  margin: -11rem 0 0 -11rem;
+  background: radial-gradient(circle, color-mix(in srgb, var(--fc, #aeb7c2) 22%, transparent), transparent 62%);
+}
+.c2-coffre { position: absolute; width: var(--c2-boite); height: var(--c2-boite); image-rendering: auto; }
+/* faisceaux : des puits de lumière qui partent de l'ouverture du coffre (cœur clair, fondu en paliers francs) */
+.c2-traits, .c2-gerbe, .c2-final, .c2-frags { position: absolute; left: 50%; top: var(--c2-pivot); width: 0; height: 0; }
+.c2-traits { transition: opacity var(--c2-eclat) ease-out; }
+.c2-scene.c2-eteint .c2-traits { opacity: 0; }
+.c2-trait, .c2-mobile {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  transform-origin: 50% 100%;
+  transform: rotate(var(--a, 0deg));
+  mix-blend-mode: screen;
+  clip-path: polygon(36% 100%, 64% 100%, 100% 0, 0 0);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--fc) calc(var(--c2-alpha) * 0.5), transparent), color-mix(in srgb, var(--fc) var(--c2-alpha), transparent) 22%, color-mix(in srgb, var(--fc) 70%, #ffffff) 50%, color-mix(in srgb, var(--fc) var(--c2-alpha), transparent) 78%, color-mix(in srgb, var(--fc) calc(var(--c2-alpha) * 0.5), transparent));
+  -webkit-mask: linear-gradient(to top, #000 0 25%, rgba(0, 0, 0, 0.95) 25% 48%, rgba(0, 0, 0, 0.82) 48% 68%, rgba(0, 0, 0, 0.6) 68% 85%, rgba(0, 0, 0, 0.32) 85% 100%);
+  mask: linear-gradient(to top, #000 0 25%, rgba(0, 0, 0, 0.95) 25% 48%, rgba(0, 0, 0, 0.82) 48% 68%, rgba(0, 0, 0, 0.6) 68% 85%, rgba(0, 0, 0, 0.32) 85% 100%);
+}
+.c2-mobile { transform: translateX(-50%); clip-path: polygon(30% 100%, 70% 100%, 100% 0, 0 0); }
+.c2-traits.c2-na > .c2-trait { animation: c2-nait-a 0.12s ease-out; }
+.c2-traits.c2-nb > .c2-trait { animation: c2-nait-b 0.12s ease-out; }
+@keyframes c2-nait-a { from { transform: rotate(var(--a, 0deg)) scaleY(0.15); } to { transform: rotate(var(--a, 0deg)) scaleY(1); } }
+@keyframes c2-nait-b { from { transform: rotate(var(--a, 0deg)) scaleY(0.15); } to { transform: rotate(var(--a, 0deg)) scaleY(1); } }
+.c2-bouche {
+  position: absolute;
+  left: -3.2rem;
+  top: -0.9rem;
+  width: 6.4rem;
+  height: 1.8rem;
+  opacity: 0;
+  mix-blend-mode: screen;
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--fc) 70%, #ffffff), color-mix(in srgb, var(--fc) 45%, transparent) 40%, transparent 70%);
+}
+/* fragments (notre monnaie) qui jaillissent pendant la montée et la roulette */
+.c2 .c2-frags > svg.c2-frag { position: absolute; left: -0.6rem; top: -0.6rem; width: 1.2rem; height: 1.2rem; color: #3fe0d0; opacity: 0; }
+.c2 .c2-frags.c2-on > svg.c2-frag { animation-name: c2-frag; animation-duration: var(--c2-frag-periode); animation-timing-function: linear; animation-iteration-count: infinite; }
+/* gerbe de pixels d'un palier */
+.c2-carre { position: absolute; left: -0.225rem; top: -0.225rem; width: 0.45rem; height: 0.45rem; background: var(--fc, #aeb7c2); opacity: 0; }
+.c2-gerbe.c2-ga > .c2-carre { animation: c2-gerbe-a var(--c2-gerbe-vie) ease-out; }
+.c2-gerbe.c2-gb > .c2-carre { animation: c2-gerbe-b var(--c2-gerbe-vie) ease-out; }
+@keyframes c2-gerbe-a { from { opacity: 1; transform: none; } to { opacity: 0; transform: translate(var(--gx), var(--gy)); } }
+@keyframes c2-gerbe-b { from { opacity: 1; transform: none; } to { opacity: 0; transform: translate(var(--gx), var(--gy)); } }
+/* rayons qui tournent derrière l'objet */
+.c2-aura {
+  position: absolute;
+  left: 50%;
+  top: var(--c2-objet-y);
+  width: 12rem;
+  height: 12rem;
+  margin: -6rem 0 0 -6rem;
+  opacity: 0;
+  transition: opacity var(--c2-eclat) ease-out;
+  background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--c2-or) 30%, transparent) 0deg 7deg, transparent 7deg 22deg);
+  -webkit-mask: radial-gradient(circle, #000 18%, transparent 66%);
+  mask: radial-gradient(circle, #000 18%, transparent 66%);
+  animation: c2-tourne var(--c2-rayons-tour) linear infinite;
+}
+.c2-aura.c2-on { opacity: 1; }
+@keyframes c2-tourne { to { transform: rotate(360deg); } }
+/* l'objet : l'icône seule, sans case, lueur à la couleur de sa rareté (roulette, puis révélation) */
+.c2-objet {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: var(--c2-objet);
+  height: var(--c2-objet);
+  margin: calc(var(--c2-objet) / -2) 0 0 calc(var(--c2-objet) / -2);
+  opacity: 0;
+  transform: translateY(var(--c2-objet-y));
+}
+.c2 .c2-objet > svg.c2-objet-ic { width: 100%; height: 100%; font-size: var(--c2-objet); filter: drop-shadow(0 0 0.15rem var(--rc)) drop-shadow(0 0 0.7rem color-mix(in srgb, var(--rc) 70%, transparent)); }
+.c2-roul.c2-on { opacity: 1; transform: translateY(var(--c2-objet-y)) scale(var(--c2-roule-echelle)); }
+.c2-obj.c2-on { opacity: 1; }
+.c2-obj.c2-on.c2-sortie[data-r] { animation: c2-sortie var(--c2-sortie) ease-in both; }
+@keyframes c2-sortie { from { opacity: 1; transform: translateY(var(--c2-objet-y)); } to { opacity: 0; transform: translateY(var(--c2-objet-y)) scale(0.4); } }
+/* révélation : éclats et anneaux (communs à toutes les raretés) */
+.c2-eclat { position: absolute; left: -0.125rem; top: -0.6rem; width: 0.25rem; height: 1.2rem; background: var(--c2-or); opacity: 0; }
+.c2-anneau { position: absolute; left: -2rem; top: -2rem; width: 4rem; height: 4rem; border-radius: 50%; box-shadow: inset 0 0 0 0.25rem #fff2c4; opacity: 0; }
+.c2-final.c2-fa > .c2-eclat { animation: c2-eclat-a var(--c2-eclat) ease-out; }
+.c2-final.c2-fb > .c2-eclat { animation: c2-eclat-b var(--c2-eclat) ease-out; }
+.c2-final.c2-fa > .c2-anneau { animation: c2-anneau-a var(--c2-anneau) ease-out; }
+.c2-final.c2-fb > .c2-anneau { animation: c2-anneau-b var(--c2-anneau) ease-out; }
+.c2-final > .c2-anneau:last-child { --c2-anneau-x: 2; }
+@keyframes c2-eclat-a { 0% { opacity: 0; transform: rotate(var(--ga)); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--gx), var(--gy)) rotate(var(--ga)); } }
+@keyframes c2-eclat-b { 0% { opacity: 0; transform: rotate(var(--ga)); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--gx), var(--gy)) rotate(var(--ga)); } }
+@keyframes c2-anneau-a { from { opacity: 1; transform: scale(calc(0.2 * var(--c2-anneau-x, 1))); } to { opacity: 0; transform: scale(var(--c2-anneau-x, 1)); } }
+@keyframes c2-anneau-b { from { opacity: 1; transform: scale(calc(0.2 * var(--c2-anneau-x, 1))); } to { opacity: 0; transform: scale(var(--c2-anneau-x, 1)); } }
+
+/* pied : boutons du kit (couleur = rôle), repère de sélection autour du bouton qui a le focus */
+/* le pied (aplat) prend toute la hauteur restante jusqu'au cadre : sinon une bande de fond restait dessous */
+.c2-pied { position: relative; flex: 1 0 auto; display: flex; justify-content: center; align-items: center; gap: 1.5rem; min-height: 7rem; }
+.c2-bouton {
+  height: 4rem;
+  padding-left: 1.6rem;
+  padding-right: 1.6rem;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  outline: none;
+}
+.c2-bouton-txt { font: 400 1.15rem/1 var(--sr-display); letter-spacing: 0.08em; white-space: nowrap; }
+.c2-bouton[data-kp='inactif'] { cursor: default; }
+.c2-sel { opacity: 0; }
+.c2-sel.c2-sel-on { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .c2 *, .c2 { animation-duration: 0.001s !important; animation-iteration-count: 1 !important; }
+}

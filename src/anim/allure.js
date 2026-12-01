@@ -37,6 +37,9 @@ import { CHESTS, EFLAG } from '../config.js'; // § E2.C : taille de l'élite po
 import { COMBAT_GUIDE } from '../config.js'; // § E5.N : blindés de l'anneau d'acier sans bouclier (Femz, 21/11)
 const WALL_SANS = COMBAT_GUIDE.blinde && COMBAT_GUIDE.blinde.anneauSansBouclier ? EFLAG.WALL : 0;
 import { CARRY_SCALE } from '../config.js'; // § E3.K : taille d'un robot fusionné
+import { E3_ROBOTS, UI_U7 } from '../config.js'; // § E6.U7 : la foreuse tremble et vrille en perçant
+// [tremblement (rad), pulsation (rad/s), vrille (rad/s), profondeur (m)] ; tremblement 0 : U7 coupé
+const U7A = new Float64Array([UI_U7.actif ? UI_U7.foreuse.tremble : 0, UI_U7.foreuse.trembleHz * 2 * Math.PI, UI_U7.foreuse.vrille, E3_ROBOTS.foreuse.depth]);
 import { ANIM } from './reglages.js';
 import { GEN_SCALE } from '../enemies-e3.js'; // § E3.D : taille des mini-rôdeurs du diviseur
 import { REPARATEUR_VOL } from '../config.js'; // § E5.D : flottement du réparateur volant
@@ -388,6 +391,7 @@ export function sync() {
   const TYPE = E.type, ALIVE = E.alive, STATE = E.state, UID = E.uid, SUS = E.sus, FIS = E.fis;
   const FENTE = E.fente; // § E5.AC
   const RECUP = E.recup; // § E5.X8
+  const LEVE = E.leve; // § E6.BOSS
   const MOD = E.mod;
   const fadeInv = 1 / C.spawnFadeSeconds;
   const idle = R.idleAmp;
@@ -416,6 +420,7 @@ export function sync() {
     const br = Math.sin(age * 2.1 + uidPh * 3);
     let y = hover[t] + (glide[t] === 1 ? 0.5 + 0.5 * sb : asb) * bobAmp[t] * amp + (1 - g) * 0.012 * br;
     let a = lean[t] * (0.3 + 0.7 * g);
+    let vrille = 0; // § E6.U7
     let b = Math.sin(w * 0.5) * swayAmp[t] * amp;
     let q = squash[t] * (1 - glide[t]) * g * Math.max(1 - asb / win, 0);
     q += HS * FLASH[i];
@@ -458,7 +463,16 @@ export function sync() {
         b += Math.sin(age * FLOT[3] + uidPh) * FLOT[2];
       }
     }
-    else if (t >= ENEMY.FOREUSE) y += AI1[i]; // § E3.D : foreuse enfouie (< 0), scanner en chute (> 0)
+    else if (t >= ENEMY.FOREUSE) {
+      y += AI1[i]; // § E3.D : foreuse enfouie (< 0), scanner en chute (> 0)
+      // § E6.U7 : la foreuse qui perce ou jaillit (ni en surface, ni tout au fond) tremble et tourne sur elle-même
+      if (t === ENEMY.FOREUSE && U7A[0] > 0 && AI1[i] !== 0 && AI1[i] > -U7A[3] + 1e-4) {
+        b += Math.sin(age * U7A[1]) * U7A[0];
+        a += Math.cos(age * U7A[1] * 1.3) * U7A[0] * 0.6;
+        vrille = age * U7A[2];
+      }
+    }
+    y += LEVE[i]; // § E6.BOSS : pantin soulevé par le Marionnettiste (0 sinon)
     //#region e5:X8-lot8
     // § E5.X8 (E8) : récupération — posture basse (écrasement, le drone descend) ; yeux éteints (aX8.x, plus bas)
     const rc = RECUP[i];
@@ -478,7 +492,7 @@ export function sync() {
     const av = FT[3] * fa;
     //#endregion e5:AC-contact
     if (E.gen[i] !== 0) u *= GEN_SCALE[E.gen[i]]; // § E3.D : mini-rôdeur du diviseur
-    const rot = ROT[i];
+    const rot = ROT[i] + vrille; // § E6.U7 : + la vrille de la foreuse qui perce
     const c = Math.cos(rot);
     const s = Math.sin(rot);
     // P3 : bascule dans le sens du recul (repère du robot)

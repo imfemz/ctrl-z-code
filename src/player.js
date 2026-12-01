@@ -15,6 +15,8 @@ import * as armes from './anim/armes-heros.js';
 import { ajouterRevele, appliquerTexturesArmes, appliquerTexturesModele, preparerTexturesModele } from './rendu/materiaux.js'; // armes bakées (16/11), modèles cuits (17/11), matérialisation (carte-blender)
 
 import * as dashAgents from './dash-agents.js'; // 16/11 (point 11) : dash propre à chaque agent
+import * as ascension from './ascension.js'; // § E6.C10 : passif qui grandit, Ascension (chaque image de jeu)
+import { ASC, ASC_VITESSE } from './state.js'; // § E6.C10 : Forteresse (vitesse × 0,7)
 import * as pasAgents from './anim/pas-agents.js'; // § E5.G : son des pas, au contact du pied
 import { COUP_DE_PIED } from './config.js'; // § E4.O.2 : le joueur s'engage dans le coup de pied
 //#region e5:N-combat-guide
@@ -483,7 +485,7 @@ export function update(dt) {
   let nx = P.x;
   let nz = P.z;
   let walkDt = dt;
-  const speed = PLAYER.speed * mods.moveSpeedMul * (UMUL !== null ? UMUL[0] : 1); // § E3.C : Overclocking (UMUL[0])
+  const speed = PLAYER.speed * mods.moveSpeedMul * (UMUL !== null ? UMUL[0] : 1) * ASC[ASC_VITESSE]; // § E3.C : Overclocking (UMUL[0]) ; § E6.C10 : Forteresse
   if (P.dashT > 0) {
     const t = P.dashT < dt ? P.dashT : dt;
     const ds = dashAgents.DASH[0] > 0 ? dashAgents.DASH[0] : PLAYER.dash.speed; // 16/11 (point 11) : vitesse de l'agent
@@ -556,6 +558,7 @@ export function update(dt) {
     dashAgents.fin();
   }
   dashAgents.update(dt);
+  ascension.update(dt); // § E6.C10 : paliers du passif, jauge, forme (après le dash : les dashs de l'image comptent)
   // 7. cap : rejoint la direction de déplacement (§ E4.O.2 : pendant le coup cuit, celle de la borne, sans demi-tour)
   if (engage === 1) {
     P.moveX = Math.sin(KC[CPV2.C_LACET]);

@@ -88,7 +88,17 @@ function saisie(e) {
   return t.tagName === 'TEXTAREA' || t.isContentEditable === true;
 }
 
+// Retour de KiroSwich (Discord, 29/11) et de Femz : « Échap dans la pause : le menu se ferme et se rouvre ». Échap relance
+// la partie, qui redemandait le verrou du pointeur alors que la touche était encore enfoncée : le navigateur le rendait
+// aussitôt (Échap = sortir du verrou) et la pause se rouvrait. verrou.js attend donc qu'Échap soit relâché.
+const ECHAP_TENU = new Uint8Array(1);
+/** Vrai tant que la touche Échap est enfoncée (verrou.js : pas de demande de verrou pendant ce temps). */
+export function echapTenu() {
+  return ECHAP_TENU[0] === 1;
+}
+
 function onKeyDown(e) {
+  if (e.code === 'Escape') ECHAP_TENU[0] = 1;
   //#region e5:AB-camera-3p
   // § E5.AB.5 : Échap qui vient de rendre le verrou du pointeur — la pause est déjà ouverte par verrou.js : ignorée
   if (e.code === 'Escape' && performance.now() - VP[VP_PERTE] < CAMERA_3P.verrou.echapGardeMs) {
@@ -120,10 +130,12 @@ function onKeyDown(e) {
 }
 
 function onKeyUp(e) {
+  if (e.code === 'Escape') ECHAP_TENU[0] = 0;
   setKey(e.code, false, '');
 }
 
 function onBlur() {
+  ECHAP_TENU[0] = 0;
   keyDown.fill(0);
   edgePending.fill(0);
   droitTenu = 0; // fenêtre quittée : le bouton droit est relâché ailleurs
@@ -184,7 +196,7 @@ function enPartie() {
 
 //#region e5:AB-camera-3p
 /** § E5.AB.2 : écart horizontal de la souris (px) cumulé sous verrou en mode Souris, lu par camera.tourner (main). */
-export const ROTATION = new Float64Array(1);
+export const ROTATION = new Float64Array(2); // § E6.CAM3P : [1] écart VERTICAL (px), cumulé en 3e personne seulement (tangage)
 // [0] verrou du pointeur pris (écrit par verrou.js) ; [1] horodatage (ms) de sa dernière perte involontaire
 const VP_ACTIF = 0;
 const VP_PERTE = 1;
@@ -199,6 +211,7 @@ function ecartSouris(e) {
   if (!(mx < lim && mx > -lim && my < lim && my > -lim)) return; // saut connu à la prise du verrou (et NaN)
   if (modeSouris === 1) {
     ROTATION[0] += mx;
+    if (mode3P === 1) ROTATION[1] += my; // § E6.CAM3P
     return;
   }
   // § E5.AB.14 : mode « Vue fixe » — le curseur du jeu, borné à la fenêtre (clic pour avancer, dash)
@@ -223,6 +236,7 @@ export function setVerrou(on, perdu = false) {
     edgePending[ACTION.PAUSE] = 0; // la pause est ouverte par verrou.js : le front d'Échap déjà reçu ne la referme pas
   }
   ROTATION[0] = 0;
+  ROTATION[1] = 0; // § E6.CAM3P
 }
 
 export function getVerrou() {
@@ -253,12 +267,25 @@ function onContextMenu(e) {
 export function setModeSouris(on) {
   modeSouris = on ? 1 : 0;
   ROTATION[0] = 0;
+  ROTATION[1] = 0; // § E6.CAM3P
   if (modeSouris === 1) droitTenu = 0;
 }
 
 export function getModeSouris() {
   return modeSouris === 1;
 }
+
+//#region e6:CAM3P
+let mode3P = 0; // § E6.CAM3P : 1 = réglage « 3e personne » (la souris règle aussi le tangage)
+/** § E6.CAM3P : réglage « 3e personne » (avec setModeSouris(true) : la visée et le cône suivent l'avant de la caméra). */
+export function setMode3P(on) {
+  mode3P = on ? 1 : 0;
+  ROTATION[1] = 0;
+}
+export function getMode3P() {
+  return mode3P === 1;
+}
+//#endregion e6:CAM3P
 
 //#region e5:U-visee-souris
 let curseurConnu = 0; // 1 dès le premier pointermove (avant : position inconnue, la visée suit la marche)

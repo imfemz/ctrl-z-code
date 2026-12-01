@@ -9,8 +9,20 @@
 // Sons : SFX.FRAGMENT (paliers de la montée, au plus toutes les BILAN.sonEvery s) et SFX.UNLOCK (une fois, s'il y a des
 // succès dans la partie), joués par l'audio passé par ui.js.
 import { BILAN, WEAPON_COUNT, montant } from './config.js';
+import { ARMES_C4, UI_U6 } from './config.js'; // § E6.U6
+import { UI_U7 } from './config.js'; // § E6.U7 : colonnes « Tenue » (« prise à m:ss » dessous) et « Dégâts / s »
+import { DESIGN } from './config.js'; // § E6.DESIGN : la lueur des blocs (::after du « look glow v2 ») est un halo déclaré
+const U7F = UI_U7.fin;
+/** m:ss d'un temps en secondes (hors combat). */
+function mss(t) {
+  const s = Math.floor(t > 0 ? t : 0);
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
 
 const T = BILAN.textes;
+const U6T = UI_U6.fin.textes; // § E6.U6 : écran de fin A (colonne Niveau, en-têtes)
+const U6N = ARMES_C4.niveauMax;
+let teteCols = null;
 const LMAX = WEAPON_COUNT + 2; // 18 armes + « Modules et dash » + « Utilitaires »
 
 let D = null; // { el, icon, hex, audio, SFX } passés par ui.js
@@ -65,10 +77,17 @@ export function build(deps) {
   root = el('div', 'sr-bilan');
 
   // 1. BILAN DES ARMES
-  const armes = el('section', 'sr-bilan-bloc sr-bilan-armes');
+  const armes = el('section', 'sr-bilan-bloc sr-bilan-armes ' + DESIGN.deco.apres);
   armes.append(el('div', 'sr-bilan-chemin', T.chemin), el('h3', 'sr-bilan-titre', T.armes));
   const tete = el('div', 'sr-bilan-ligne sr-bilan-tete');
-  tete.append(el('span', 'sr-bilan-ic'), el('span', 'sr-bilan-nom', T.cols[0]), el('span', 'sr-bilan-num', T.cols[1]), el('span', 'sr-bilan-num', T.cols[2]), el('span', 'sr-bilan-part', T.cols[3]));
+  teteCols = [el('span', 'sr-bilan-nom', T.cols[0]), el('span', 'sr-bilan-niv', ''), el('span', 'sr-bilan-num', T.cols[1]), el('span', 'sr-bilan-num', T.cols[2]), el('span', 'sr-bilan-part', T.cols[3])]; // § E6.U6 : colonne « Niveau »
+  tete.append(el('span', 'sr-bilan-ic'), ...teteCols);
+  if (UI_U7.actif) {
+    // § E6.U7 : « Tenue » et « Dégâts / s » entre Dégâts et Robots (maquette u7-fin-colonnes.png)
+    root.classList.add('u7-fin');
+    tete.insertBefore(el('span', 'sr-bilan-num u7-fin-neuf', U7F.cols[0]), teteCols[3]);
+    tete.insertBefore(el('span', 'sr-bilan-num u7-fin-neuf', U7F.cols[1]), teteCols[3]);
+  }
   liste = el('div', 'sr-bilan-liste');
   liste.style.setProperty('--lignes', String(BILAN.lignesMax));
   for (let k = 0; k < LMAX; k++) {
@@ -79,6 +98,7 @@ export function build(deps) {
     const nom = el('span', 'sr-bilan-nom-txt', '');
     const tag = el('span', 'sr-bilan-tag', '');
     nomBox.append(nom, tag);
+    const niv = el('span', 'sr-bilan-niv sr-num', ''); // § E6.U6 : niveau écrit, « ÉVOLUÉE » ou « MAX » (écran de fin A)
     const degats = el('span', 'sr-bilan-num sr-num', '0');
     const kills = el('span', 'sr-bilan-num sr-num', '0');
     const part = el('span', 'sr-bilan-part');
@@ -87,16 +107,29 @@ export function build(deps) {
     barre.appendChild(rempli);
     const p = el('span', 'sr-bilan-pct sr-num', '');
     part.append(barre, p);
-    row.append(ic, nomBox, degats, kills, part);
+    row.append(ic, nomBox, niv, degats, kills, part);
+    let tenue = null;
+    let tenueV = null;
+    let prise = null;
+    let dps = null;
+    if (UI_U7.actif) {
+      tenue = el('span', 'sr-bilan-num u7-fin-tenue');
+      tenueV = el('span', 'sr-num', '');
+      prise = el('span', 'u7-fin-prise', '');
+      tenue.append(tenueV, prise);
+      dps = el('span', 'sr-bilan-num sr-num u7-fin-dps', '');
+      row.insertBefore(tenue, kills);
+      row.insertBefore(dps, kills);
+    }
     row.style.display = 'none';
     liste.appendChild(row);
-    rows.push({ row, use: ic.firstChild, nom, tag, degats, kills, rempli, pct: p });
+    rows.push({ row, use: ic.firstChild, nom, tag, niv, degats, kills, rempli, pct: p, tenueV, prise, dps });
   }
   vide = el('p', 'sr-bilan-vide', T.vide);
   armes.append(tete, liste, vide);
 
   // 2. CYCLES
-  const cyc = el('section', 'sr-bilan-bloc sr-bilan-cycles');
+  const cyc = el('section', 'sr-bilan-bloc sr-bilan-cycles ' + DESIGN.deco.apres);
   cyc.appendChild(el('h3', 'sr-bilan-titre', T.cycles)); // § E4.N.2 : sans le second « SYSTÈME / BILAN » (doublon)
   for (let k = 0; k < 4; k++) {
     const row = el('div', 'sr-bilan-bareme');
@@ -160,7 +193,14 @@ export function fill(v) {
     }
     const L = b.lignes[k];
     R.row.style.display = '';
-    R.row.className = 'sr-bilan-ligne' + (L.best ? ' sr-bilan-best' : '') + (L.etiquette === T.absorbee ? ' sr-absorbee' : '');
+    R.row.className = 'sr-bilan-ligne' + (L.best ? ' sr-bilan-best' : '') + (L.bestDps ? ' u7-best-dps' : '') + (L.etiquette === T.absorbee ? ' sr-absorbee' : '') + (L.evoluee ? ' u6-evoluee' : '');
+    if (R.tenueV !== null) {
+      // § E6.U7 : tenue (« prise à m:ss » dessous) et dégâts / s ; une ligne sans prise (modules, utilitaires) : « — »
+      setText(R.tenueV, L.tenue >= 0 ? mss(L.tenue) : U7F.sans);
+      setText(R.prise, L.prise >= 0 ? U7F.prise.replace('{t}', mss(L.prise)) : '');
+      setText(R.dps, L.dps > 0 ? fmt(L.dps) : U7F.sans);
+    }
+    setText(R.niv, L.evoluee ? U6T.evoluee : L.niveau >= U6N ? U6T.max : L.niveau > 0 ? String(L.niveau) : ''); // § E6.U6
     R.row.style.setProperty('--wc', D.hex(L.couleur));
     R.use.setAttribute('href', '#' + L.icone);
     setText(R.nom, L.nom);
@@ -261,6 +301,16 @@ export function update(realDt) {
   }
 }
 
+/** § E6.U6 : en-têtes du tableau (écran de fin A : Arme, Niveau, Dégâts, Robots, Part ; sinon ceux d'avant). Hors combat. */
+export function entetesU6(on) {
+  const c = on ? U6T.cols : null;
+  setText(teteCols[0], on ? c[0] : T.cols[0]);
+  setText(teteCols[1], on ? c[1] : '');
+  setText(teteCols[2], on ? c[2] : T.cols[1]);
+  setText(teteCols[3], on ? c[3] : T.cols[2]);
+  setText(teteCols[4], on ? c[4] : T.cols[3]);
+}
+
 /** Tests : ce que l'écran montre (textes) et l'état de la montée. Hors combat. */
 export function inspect(out = {}) {
   out.visible = !!root && root.style.display !== 'none';
@@ -270,10 +320,15 @@ export function inspect(out = {}) {
     out.lignes.push({
       nom: R.nom.textContent,
       etiquette: R.tag.textContent,
+      niveau: R.niv.textContent,
       degats: R.degats.textContent,
       kills: R.kills.textContent,
       part: R.pct.textContent,
       best: R.row.classList.contains('sr-bilan-best'),
+      tenue: R.tenueV ? R.tenueV.textContent : '', // § E6.U7
+      prise: R.prise ? R.prise.textContent : '',
+      dps: R.dps ? R.dps.textContent : '',
+      bestDps: R.row.classList.contains('u7-best-dps'),
       couleur: R.row.style.getPropertyValue('--wc'),
       icone: R.use.getAttribute('href'),
     });

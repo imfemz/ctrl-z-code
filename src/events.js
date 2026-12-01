@@ -19,10 +19,13 @@ import {
   AUDIO, DMG, DMG_SRC, EFLAG, ENEMIES, ENEMY, EVENTS, FXK, HAZ, MODELES, SFX, WAVES,
   eventForWave, eventSupplyFragments, eventSwarmCount, eventType,
 } from './config.js';
+import { evenementGarantiC2 } from './config.js'; // § E6.C2 (G8) : événement garanti à la 3e vague du palier
 import { ARGF, E, F_DX, F_DZ, F_SX, F_SZ, F_T, F_V, F_X, F_Z, P, rand, randEvent, run } from './state.js';
 import { chargerPieces } from './anim/pieces.js';
 import { CHESTS, RARITY } from './config.js'; // § E2.C : la capsule lâche aussi un coffre
+import { coffreRavitaillementR1 } from './config.js'; // § E6.R1 : coffres rares (plus de coffre dans la capsule)
 import { CAUSE } from './config.js'; // § E5.Q (C2) : cause du coup de la capsule
+import { RETOURS_B } from './config.js'; // § E6.RB : fiche d'alerte à la place de la bannière
 
 let render = null;
 let enemies = null;
@@ -83,6 +86,20 @@ const RAD = 9; // anneau : rayon courant
 const ALT = 10; // capsule : altitude
 const SPIN = 11; // capsule : angle
 const S = new Float64Array(12);
+/**
+ * § E6.RB : état lu par la fiche d'alerte (src/ui-retours.js), en ENTIERS (l'interface ne fait aucun calcul flottant) —
+ * [0] événement en cours (−1 : aucun), [1] cran de la barre de durée restante (0 … RETOURS_B.barreCrans ; −1 : fin
+ * inconnue d'avance, pas de barre). Écrit ici, jamais par l'interface.
+ */
+export const ETAT_UI = new Int32Array(2);
+ETAT_UI[0] = -1;
+const DUREE_RB = new Float64Array(TYPES.map((t) => RETOURS_B.evenements[t.key].duree));
+function cranRB() {
+  const d = DUREE_RB[current];
+  if (!(d > 0)) return -1;
+  const reste = d - S[TIME];
+  return reste > 0 ? Math.round((reste / d) * RETOURS_B.barreCrans) : 0;
+}
 const pt = new Float32Array(2);
 // Compteurs de la partie (lus par inspect)
 const started = new Int32Array(N);
@@ -168,6 +185,7 @@ export function reset() {
  */
 export function clear() {
   current = -1;
+  ETAT_UI[0] = -1;
   stage = 0;
   total = 0;
   emitted = 0;
@@ -197,7 +215,8 @@ export function startWave(n, garder = false) {
   const r1 = randEvent();
   const r2 = randEvent();
   if (!(garder && current >= 0)) clear();
-  planned = eventForWave(n, r1, r2, prevHad, lastType);
+  // § E6.C2 (G8) : 3e vague du palier = événement garanti (la règle « pas deux de suite, sauf tirage » est levée)
+  planned = eventForWave(n, r1, r2, prevHad && !evenementGarantiC2(n), lastType);
   fired = false;
   prevHad = planned >= 0;
   if (planned >= 0) lastType = planned;
@@ -211,7 +230,11 @@ function begin(k) {
   S[TIME] = 0;
   S[CX] = P.x;
   S[CZ] = P.z;
-  ui.queueBanner(BANNER[k], EVENTS.bannerSeconds, SFX.ALERT); // l'alerte part avec la bannière (§ E1.S)
+  ETAT_UI[0] = k;
+  ETAT_UI[1] = cranRB();
+  // § E6.RB : la fiche d'alerte remplace la bannière ; l'alerte sonore reste
+  if (RETOURS_B.actif) audio.play(SFX.ALERT);
+  else ui.queueBanner(BANNER[k], EVENTS.bannerSeconds, SFX.ALERT); // l'alerte part avec la bannière (§ E1.S)
   if (k === K_ESSAIM) beginSwarm();
   else if (k === K_PANNE) {
     audio.play(SFX.PANNE); // § E5.Q ter (Femz, 21/11) : la lumière tombe
@@ -502,7 +525,7 @@ function updateSupply(dt) {
     const a = (k / RAVI.pickups) * TAU;
     pickups.spawnFragment(S[CX] + Math.sin(a) * RAVI.scatter, S[CZ] + Math.cos(a) * RAVI.scatter, each + (k === 0 ? extra : 0));
   }
-  if (chests !== null && CHESTS.supplyChest) chests.dropAt(S[CX], S[CZ], RARITY.BRUT); // § E2.C : coffre de la capsule
+  if (chests !== null && coffreRavitaillementR1()) chests.dropAt(S[CX], S[CZ], RARITY.BRUT); // § E2.C : coffre de la capsule ; § E6.R1 : retiré
   opened++;
   credited += value;
   fx.spawnRing(S[CX], S[CZ], RAVI.impactRadius, RAVI.glow);
@@ -534,6 +557,8 @@ export function update(dt) {
   else if (current === K_PANNE) updateBlackout();
   else if (current === K_ANNEAU) updateRing();
   else updateSupply(dt);
+  ETAT_UI[0] = current; // § E6.RB : −1 à l'image où l'événement finit
+  if (current >= 0) ETAT_UI[1] = cranRB();
 }
 
 /** F11 : la capsule (position, chute, lente rotation). */

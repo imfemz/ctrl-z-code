@@ -20,6 +20,13 @@ import { P, run } from './state.js';
 import { AGENTS, RESOLVE, VISEE_SOURIS } from './config.js';
 import { regard } from './anim/heros-anim.js';
 import { H as VFX_H } from './vfx/projectiles.js';
+//#region e6:R1
+import { CONE_TIR_R1 } from './config.js';
+import { CURSEUR_VF } from './cone-tir.js';
+import * as coneArc from './cone-arc.js';
+const CT_ECRAN = new Float64Array(2); // curseur (px CSS)
+const CT_SOL = new Float64Array(2); // point du sol sous le curseur
+//#endregion e6:R1
 
 const VS = VISEE_SOURIS;
 const TR = VS.trait;
@@ -66,6 +73,7 @@ export function init(ctx) {
   input = ctx.input;
   camera = ctx.camera;
   world = ctx.world;
+  coneArc.init(ctx); // § E6.R1 : arc du cône au sol (Vue fixe)
   const g = new THREE.PlaneGeometry(2, 1);
   g.rotateX(-Math.PI / 2);
   g.translate(0, 0, 0.5); // x ∈ [−1 ; 1] en travers, z ∈ [0 ; 1] le long du trait
@@ -209,6 +217,7 @@ void main() {
 
 /** Nouvelle partie (player.reset, après la direction de marche) : visée = marche, trait éteint. */
 export function reset() {
+  CURSEUR_VF.fill(0); // § E6.R1
   VISEE[0] = P.moveX;
   VISEE[1] = P.moveZ;
   VISEE[2] = 0;
@@ -248,7 +257,29 @@ export function update() {
   // inspect (VISEE n'est pas recopiée à chaque image : 10 o/image mesurés, une lecture de P.moveX non optimisée)
   VISEE[2] = 0;
   regard[0] = 0;
+  coneVueFixe(); // § E6.R1
 }
+
+//#region e6:R1
+// § E6.R1 (Femz, 29/11) : en Vue fixe, l'axe du CÔNE DE TIR suit le curseur (héros → point du sol sous le curseur, comme
+// dans LoL) ; la visée VISEE, le buste et la Frappe éclair gardent la direction de marche (§ E5.AB.13, inchangés)
+function coneVueFixe() {
+  const C = CONE_TIR_R1;
+  if (!C.actif || !C.vueFixe.curseur) {
+    CURSEUR_VF[0] = 0;
+    return;
+  }
+  if (input.curseurT(CT_ECRAN) === 0) return; // curseur jamais bougé : la dernière visée (la marche au départ)
+  camera.screenToGroundT(CT_ECRAN, CT_SOL);
+  const dx = CT_SOL[0] - P.x;
+  const dz = CT_SOL[1] - P.z;
+  const d = Math.sqrt(dx * dx + dz * dz);
+  if (!(d > C.vueFixe.mort)) return; // curseur sur le héros : la dernière visée reste
+  CURSEUR_VF[0] = 1;
+  CURSEUR_VF[1] = dx / d;
+  CURSEUR_VF[2] = dz / d;
+}
+//#endregion e6:R1
 
 /**
  * Image (weapons.sync → WA.sync, après camera.update) : pose le trait si TRAIT[0] = 1. La direction est relue au curseur
